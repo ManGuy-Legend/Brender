@@ -88,7 +88,7 @@ struct Params
     float focus, lensRadius; uint blades; float bladeRotation;
     float bladeRatio, orthoY; uint seed; uint training;
     float noiseThreshold, exposure; uint listed; uint medium;    // listed: only the pixels in gActive are sampled. medium: mesh volume around the camera.
-    uint numTris, reorder, pad1, pad2;   // reorder: see SER in pathtrace.slang.
+    uint numTris, reorder, rowBegin, rowEnd;   // reorder: see SER in pathtrace.slang.
     float4x4 cameraEnd;     // Camera at the end of the current time slice.
     float lensEnd, focusEnd, mistStart, mistDepth;
 }

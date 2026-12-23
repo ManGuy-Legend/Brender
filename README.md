@@ -73,15 +73,25 @@ on average. How this was measured is written down in [docs/details.md](docs/deta
 
 | Key | |
 | --- | --- |
+| <kbd>F11</kbd> | Toggle Live Preview for the current frame |
 | <kbd>F12</kbd> | Render the current frame |
 | <kbd>Ctrl</kbd> <kbd>F12</kbd> | Render the animation |
 | <kbd>Esc</kbd> | Cancel |
 | <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>S</kbd> | Save the image |
 
+**Live Preview** renders a smaller draft when you change the current frame, edit render settings or save the
+`.blend` in Blender. **Preview & Passes** controls the draft scale and sample limit. After a render, use the dropdown
+above the image to inspect individual passes. Save As saves the final image.
+
+Choose **Device → All GPUs** to split each frame across compatible Vulkan cards. Each card needs room for the scene
+and full-frame buffers. To render several files or ranges in order, set **Output**, then use **Render Queue → Add Frame**
+or **Add Range**. The queue keeps its settings across restarts. [Workflow details](docs/details.md#render-queue)
+
 **Command line:**
 
 ```powershell
-brender-cli scene.blend -f 40 -o frame.png
+brender-cli --list-gpus
+brender-cli scene.blend -f 40 -o frame.png --device all
 brender-cli scene.blend -f 1-250 -o out/frame_####.png --denoise --temporal --resume
 ```
 

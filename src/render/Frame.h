@@ -35,6 +35,7 @@ bool isFinished(const std::string &path, int64_t since);
 
 class FrameRenderer {
  public:
+  void resetHistory() { history_.clear(); }
   Frame render(const FrameRequest &request, const RenderOptions &options);
 
  private:

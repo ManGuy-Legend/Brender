@@ -1,5 +1,6 @@
 // Remembers an animation that is being rendered, so that it can go on after it was cancelled or the program ended.
 #pragma once
+#include <deque>
 #include <optional>
 #include <string>
 
@@ -12,6 +13,11 @@ namespace brw {
 void saveJob(const std::string &folder, const RenderRequest &request);
 std::optional<RenderRequest> loadJob(const std::string &folder, const std::string &file);
 void removeJob(const std::string &folder, const std::string &file);
+
+// Queue records stay in order, including multiple variants of the same scene.
+using RenderQueue = std::deque<RenderRequest>;
+bool saveQueue(const std::string &path, const RenderQueue &queue);
+RenderQueue loadQueue(const std::string &path);
 
 // Frames of an animation that are finished, out of all of them. Files from before RenderRequest::started do not count.
 struct FrameCount { int finished = 0, total = 0; };

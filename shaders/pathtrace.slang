@@ -1188,7 +1188,7 @@ void renderPixel(uint2 px)
 // Pixel of a thread, either from the image or from the list of unfinished pixels.
 bool threadPixel(uint2 id, out uint2 px)
 {
-    px = id;
+    px = id + uint2(0, gP.rowBegin);
 #if ADAPTIVE
     if (gP.listed != 0) {
         uint i = (id.y / 4 * ((gP.size.x + 7) / 8) + id.x / 8) * 32 + (id.y % 4) * 8 + id.x % 8;
@@ -1197,7 +1197,7 @@ bool threadPixel(uint2 id, out uint2 px)
         px = uint2(index % gP.size.x, index / gP.size.x);
     }
 #endif
-    return all(px < gP.size);
+    return px.x < gP.size.x && px.y < gP.rowEnd;
 }
 
 #if SER
@@ -1254,6 +1254,7 @@ void csConverge(uint3 id : SV_DispatchThreadID)
 {
 #if ADAPTIVE
     if (any(id.xy >= gP.size)) return;
+    if (id.y < gP.rowBegin || id.y >= gP.rowEnd) return;
     uint index = id.y * gP.size.x + id.x, other = index + gP.size.x * gP.size.y;
     if (gAccum[other].w != 0) return;
     float4 all = gAccum[index];
@@ -1272,7 +1273,7 @@ void csList(uint3 id : SV_DispatchThreadID)
 #if ADAPTIVE
     bool need = false;
     uint index = id.y * gP.size.x + id.x, n = gP.size.x * gP.size.y;
-    if (all(id.xy < gP.size)) {
+    if (all(id.xy < gP.size) && id.y >= gP.rowBegin && id.y < gP.rowEnd) {
         for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
             int2 q = int2(id.xy) + int2(x, y);
             if (all(q >= 0) && all(q < int2(gP.size))) need = need || gAccum[n + q.y * gP.size.x + q.x].w == 0;

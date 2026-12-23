@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <bit>
+#include <cmath>
+#include "../../eval/Stream.h"
 #include <cstdio>
 #include <execution>
 #include <filesystem>
@@ -149,6 +152,8 @@ void RenderJob::start(const RenderRequest &request)
   {
     const std::lock_guard lock(mutex_);
     const auto picture = state_.picture;
+    result_.reset();
+    passes_.clear();
     state_ = {};
     state_.picture = picture;
     state_.running = true;
@@ -191,6 +196,69 @@ bool RenderJob::hasResult()
   return result_ != nullptr;
 }
 
+void RenderJob::clearResult()
+{
+  const std::lock_guard lock(mutex_);
+  if (state_.running) return;
+  state_ = {};
+  result_.reset();
+  passes_.clear();
+}
+
+// Display data passes in a useful range without baking a view transform into
+// distances, directions or IDs. The saved final image is never modified.
+void RenderJob::selectPass(int index)
+{
+  {
+    const std::lock_guard lock(mutex_);
+    if (state_.running || !result_ || index < 0 || size_t(index) > passes_.size()) return;
+    state_.selectedPass = index;
+  }
+  if (!index) {
+    show(*result_, resultWidth_, resultHeight_);
+    return;
+  }
+  const auto &entry = passes_[index - 1];
+  const auto &p = entry.data;
+  const int w = entry.width, h = entry.height;
+  std::vector<vec4> image(size_t(w) * h);
+  const bool depth = p.name == "Depth" || p.name == "Denoising Depth";
+  const bool normal = p.name == "Normal" || p.name == "Denoising Normal";
+  const bool id = p.name == "Object Index" || p.name == "Material Index";
+  const bool crypto = p.channels == 4 && (p.name.starts_with("CryptoObject") || p.name.starts_with("CryptoMaterial") || p.name.starts_with("CryptoAsset"));
+  const bool coordinates = p.name == "Vector" || p.name == "Position";
+  const bool scalar = p.channels == 1;
+  const bool data = depth || normal || id || crypto || coordinates || scalar || p.name == "UV";
+  float low = 1e30f, high = 0;
+  if (scalar || coordinates) {
+    for (float v : p.values) {
+      if (!std::isfinite(v) || (depth && (v <= 0 || v >= 1e9f))) continue;
+      low = std::min(low, v);
+      high = std::max(high, std::abs(v));
+    }
+  }
+  for (size_t i = 0; i < image.size(); ++i) {
+    const float *v = &p.values[i * p.channels];
+    vec3 c(v[0], p.channels > 1 ? v[1] : v[0], p.channels > 2 ? v[2] : v[0]);
+    if (depth) c = vec3(v[0] > 0 && v[0] < 1e9f ? 1 - (v[0] - low) / std::max(high - low, 1e-6f) : 0);
+    else if (id || crypto) {
+      uint32_t hash = std::bit_cast<uint32_t>(v[0]);
+      hash ^= hash >> 16;
+      hash *= 0x9e3779b9u;
+      c = vec3(hash & 255, (hash >> 8) & 255, (hash >> 16) & 255) / 255.0f;
+      if (crypto) c *= v[1];
+    }
+    else if (scalar) c /= std::max(high, 1.0f);
+    else if (normal || coordinates) c = c * (0.5f / (normal ? 1.0f : std::max(high, 1e-6f))) + 0.5f;
+    image[i] = vec4(c, 1);
+  }
+  if (!data) show(std::move(image), w, h);
+  else {
+    auto picture = makePicture(image, w, h);
+    update([&](RenderState &s) { s.picture = picture; });
+  }
+}
+
 void RenderJob::show(std::vector<vec4> linear, int w, int h)
 {
   Settings view;
@@ -205,23 +273,16 @@ void RenderJob::show(std::vector<vec4> linear, int w, int h)
 
 void RenderJob::setView(const Settings &s)
 {
-  std::shared_ptr<const std::vector<vec4>> result;
-  int w, h;
+  int selected = -1;
   {
     const std::lock_guard lock(mutex_);
     if (sameView(view_, s)) {
       return;
     }
     copyView(view_, s);
-    if (!state_.running) {
-      result = result_;
-    }
-    w = resultWidth_;
-    h = resultHeight_;
+    if (!state_.running && result_) selected = state_.selectedPass;
   }
-  if (result) {
-    show(*result, w, h);
-  }
+  if (selected >= 0) selectPass(selected);
 }
 
 bool RenderJob::save(const std::string &path, std::string &error)
@@ -252,6 +313,7 @@ void RenderJob::run(RenderRequest rq)
     if (!count) {
       throw std::runtime_error("the end frame is before the start frame");
     }
+    frames_.resetHistory();
     // The ones to render, so that the last of them knows that nothing follows.
     std::vector<int> open;
     for (int i = 0; i < count; i++) {
@@ -277,6 +339,8 @@ void RenderJob::run(RenderRequest rq)
       opt.colorConfig = colorConfig_;
       opt.matchLoss = rq.matchLoss;
       opt.cpu = rq.cpu;
+      opt.multiGpu = rq.multiGpu;
+      if (rq.preview) opt.previewInterval = 0.15;
       opt.cancel = &cancel_;
       opt.maxBatchSeconds = 0.25;
       opt.progress = [&](const RenderProgress &p) {
@@ -299,13 +363,39 @@ void RenderJob::run(RenderRequest rq)
       fr.frame = frame;
       fr.compositor = rq.compositor;
       fr.animation = count > 1;
-      fr.edit = [&](Settings &s) { applyEdits(s, rq.original, rq.settings); };
+      fr.edit = [&](Settings &s) {
+        applyEdits(s, rq.original, rq.settings);
+        if (rq.preview) s.percentage = rq.settings.percentage;
+      };
+      std::vector<LayerPass> passes;
+      if (last) {
+        fr.loaded = [&](Scene &scene) {
+          if (rq.extraPasses) scene.passes |= (1 << 1) | (1 << 8);  // Depth and Normal.
+          scene.extraPasses |= stream::SAMPLE_COUNT;
+          if (scene.settings.denoise) scene.extraPasses |= stream::NOISY;
+        };
+        fr.done = [&, layerIndex = 0](const Scene &scene, const RenderResult &result) mutable {
+          const std::string layer = std::to_string(++layerIndex) + " " + scene.layer + " / ";
+          Pass combined;
+          combined.name = "Combined";
+          combined.values.resize(result.pixels.size() * 4);
+          memcpy(combined.values.data(), result.pixels.data(), combined.values.size() * sizeof(float));
+          passes.push_back({layer, result.width, result.height, std::move(combined)});
+          for (const auto &p : result.passes) {
+            if (p.channels >= 1 && p.channels <= 4 && p.values.size() == result.pixels.size() * p.channels)
+              passes.push_back({layer, result.width, result.height, p});
+          }
+        };
+      }
       Frame r = frames_.render(fr, opt);
 
       auto linear = std::make_shared<const std::vector<vec4>>(std::move(r.pixels));
       Settings view;
       {
         const std::lock_guard lock(mutex_);
+        passes_ = std::move(passes);
+        state_.passNames = {"Final Image"};
+        for (const auto &p : passes_) state_.passNames.push_back(p.layer + p.data.name);
         result_ = linear;
         resultWidth_ = r.width;
         resultHeight_ = r.height;
@@ -326,6 +416,7 @@ void RenderJob::run(RenderRequest rq)
         s.averageSamples = r.averageSamples;
         s.denoiseSeconds = r.denoiseSeconds;
         s.saved = path;
+        if (rq.save) ++s.savedFrames;
         for (const std::string &w : r.warnings) {
           if (std::find(s.warnings.begin(), s.warnings.end(), w) == s.warnings.end()) {
             s.warnings.push_back(w);

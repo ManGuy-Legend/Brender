@@ -61,6 +61,8 @@ template<typename F> static void fields(RenderRequest &r, const F &f)
   f("compositor", r.compositor);
   f("matchLoss", r.matchLoss);
   f("cpu", r.cpu);
+  f("multiGpu", r.multiGpu);
+  f("extraPasses", r.extraPasses);
   f("started", r.started);
   fields(r.original, "original.", f);
   fields(r.settings, "settings.", f);
@@ -93,11 +95,8 @@ static fs::path recordPath(const std::string &folder, const std::string &file)
   return fs::path(folder) / name;
 }
 
-void saveJob(const std::string &folder, const RenderRequest &request)
+static void writeRequest(std::ostream &out, const RenderRequest &request)
 {
-  std::error_code ec;
-  fs::create_directories(folder, ec);
-  std::ofstream out(recordPath(folder, request.file));
   RenderRequest r = request;
   fields(r, [&](const std::string &name, const auto &value) {
     out << name << "=";
@@ -106,11 +105,11 @@ void saveJob(const std::string &folder, const RenderRequest &request)
   });
 }
 
-std::optional<RenderRequest> loadJob(const std::string &folder, const std::string &file)
+static std::optional<RenderRequest> readRequest(std::istream &in)
 {
-  std::ifstream in(recordPath(folder, file));
   std::map<std::string, std::string> values;
   for (std::string line; std::getline(in, line);) {
+    if (line.empty()) break;
     if (const size_t at = line.find('='); at != std::string::npos) {
       values[line.substr(0, at)] = line.substr(at + 1);
     }
@@ -127,6 +126,49 @@ std::optional<RenderRequest> loadJob(const std::string &folder, const std::strin
   r.save = true;
   r.step = std::max(r.step, 1);
   return r;
+}
+
+void saveJob(const std::string &folder, const RenderRequest &request)
+{
+  std::error_code ec;
+  fs::create_directories(folder, ec);
+  std::ofstream out(recordPath(folder, request.file));
+  writeRequest(out, request);
+}
+
+std::optional<RenderRequest> loadJob(const std::string &folder, const std::string &file)
+{
+  std::ifstream in(recordPath(folder, file));
+  return readRequest(in);
+}
+
+bool saveQueue(const std::string &path, const RenderQueue &queue)
+{
+  if (path.empty()) return false;
+  std::error_code ec;
+  fs::create_directories(fs::path(path).parent_path(), ec);
+  if (ec) return false;
+  const auto temp = path + ".part";
+  std::ofstream out(temp);
+  for (const auto &request : queue) {
+    writeRequest(out, request);
+    out << "\n";
+  }
+  out.close();
+  if (!out) return false;
+  fs::rename(temp, path, ec);
+  return !ec;
+}
+
+RenderQueue loadQueue(const std::string &path)
+{
+  std::ifstream in(path);
+  RenderQueue queue;
+  while (auto r = readRequest(in)) {
+    if (!r->file.empty() && !r->output.empty() && r->first >= -1048574 && r->first <= r->last &&
+        r->last <= 1048574 && r->step <= 10000) queue.push_back(std::move(*r));
+  }
+  return queue;
 }
 
 void removeJob(const std::string &folder, const std::string &file)

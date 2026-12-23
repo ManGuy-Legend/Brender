@@ -26,6 +26,8 @@ struct RenderOptions {
   std::string shaderDir;
   std::string colorConfig;  // OpenColorIO configuration, for images in other color spaces than sRGB.
   bool validation = false;
+  std::vector<int> gpuIndices;  // Optional subset, in Vulkan adapter order.
+  bool multiGpu = false;     // Split each view layer over all compatible GPUs.
   bool cpu = false;         // Render on the processor.
   int trainingSamples = 28;
   bool verbose = false;

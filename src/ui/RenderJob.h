@@ -28,6 +28,9 @@ struct RenderRequest {
   Settings original, settings;  // From the file, and as edited. Only edited values replace those of the rendered frame.
   bool compositor = true;
   bool matchLoss = true;
+  bool multiGpu = false;
+  bool preview = false;
+  bool extraPasses = false;
   bool cpu = false;             // Render on the processor.
   bool resume = false;          // Leave out frames that are saved already.
   int64_t started = 0;          // Seconds since 1970. Older files do not count as saved.
@@ -37,6 +40,9 @@ struct RenderState {
   bool running = false, cancelling = false, cancelled = false;
   std::string stage;  // What is being prepared, empty while path tracing.
   int frame = 0, frameIndex = 0, frameCount = 1;
+  int savedFrames = 0;
+  std::vector<std::string> passNames;
+  int selectedPass = 0;  // 0 is the final composited frame.
   int skipped = 0;            // Frames that were saved before.
   uint32_t sample = 0, samples = 0;
   double seconds = 0, setupSeconds = 0;
@@ -59,6 +65,8 @@ class RenderJob {
   RenderState state();
   void setView(const Settings &s);  // New color management, also for the picture on screen.
   bool hasResult();
+  void clearResult();
+  void selectPass(int index);
   bool save(const std::string &path, std::string &error);
 
  private:
@@ -80,6 +88,12 @@ class RenderJob {
   Settings view_;                                    // Only its color management is used.
   std::shared_ptr<const std::vector<vec4>> result_;  // Last finished frame, scene linear, after the compositor.
   int resultWidth_ = 0, resultHeight_ = 0;
+  struct LayerPass {
+    std::string layer;
+    int width, height;
+    Pass data;
+  };
+  std::vector<LayerPass> passes_;  // Last frame only. Read by the UI when idle.
   std::atomic<bool> cancel_ = false;
   FrameRenderer frames_;  // Used by the rendering thread only.
   std::thread thread_;

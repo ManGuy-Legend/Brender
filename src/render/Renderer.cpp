@@ -9,6 +9,7 @@
 #include <cstring>
 #include <future>
 #include <numeric>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -67,7 +68,7 @@ struct GParams {
   float focus, lensRadius; uint32_t blades; float bladeRotation;
   float bladeRatio, orthoY; uint32_t seed, training;
   float noiseThreshold, exposure; uint32_t listed, medium;
-  uint32_t numTris, reorder, pad[2];
+  uint32_t numTris, reorder, rowBegin, rowEnd;
   vec4 cameraEnd[4];   // Camera matrix when the current time slice ends.
   float lensEnd, focusEnd, mistStart, mistDepth;
 };
@@ -104,7 +105,8 @@ struct CpuGlobals {
 
 class Builder {
  public:
-  Builder(Scene &s, const RenderOptions &o) : scene(s), options(o), gpu(o.validation, o.cpu) {}
+  Builder(Scene &s, const RenderOptions &o, int device, int begin, int end)
+      : scene(s), options(o), gpu(o.validation, o.cpu, device), firstRow(begin), lastRow(end) {}
   ~Builder();
   RenderResult render();
 
@@ -138,6 +140,7 @@ class Builder {
   Scene &scene;
   const RenderOptions &options;
   Gpu gpu;
+  int firstRow, lastRow;
   CpuGlobals cpuGlobals;
   std::vector<VkImageView> cpuTextures[2];
   std::string code, defines;
@@ -780,6 +783,10 @@ void Builder::parameters()
   }
   params.width = uint32_t(std::max(s.width * s.percentage / 100, 1));
   params.height = uint32_t(std::max(s.height * s.percentage / 100, 1));
+  // Include a halo for the adaptive sampler's 3x3 neighbourhood. All pixel
+  // coordinates, random sequences and camera rays stay in full-frame space.
+  params.rowBegin = std::max(0, firstRow - int(s.adaptive));
+  params.rowEnd = std::min(int(params.height), lastRow + int(s.adaptive));
   const float ycor = s.pixelAspectY / s.pixelAspectX;
   const float w = float(params.width), h = float(params.height) * ycor;
   const bool horizontal = c.sensorFit == 1 || (c.sensorFit == 0 && w >= h);
@@ -1475,7 +1482,8 @@ RenderResult Builder::render()
   double modeSeconds[numModes] = {1e30, 1e30, 1e30};
   double perSample = 1;
   uint32_t trials = 0, fastest = 0;
-  uint32_t active = uint32_t(pixels);
+  const uint32_t work = params.width * (params.rowEnd - params.rowBegin);
+  uint32_t active = work;
   // Motion blur: every few samples see the scene at another time.
   const uint32_t slices = geo.moves && !scene.vectors ? std::min(total, 128u) : 1;
   uint32_t slice = NONE;
@@ -1524,7 +1532,7 @@ RenderResult Builder::render()
     gpu.run([&](VkCommandBuffer cmd) {
       updateParams(cmd);
       const uint32_t gx = (params.width + 7) / 8;
-      const uint32_t gy = params.listed ? ((active + 31) / 32 + gx - 1) / gx : (params.height + 3) / 4;
+      const uint32_t gy = params.listed ? ((active + 31) / 32 + gx - 1) / gx : (params.rowEnd - params.rowBegin + 3) / 4;
       if (mode && !learn) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, raysPipe);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, layout, 0, 3, sets, 0, nullptr);
@@ -1556,10 +1564,10 @@ RenderResult Builder::render()
       gpu.read(activeList, &active, 4);
       params.listed = 1;
       if (options.verbose) {
-        printf("  %u samples: %.1f %% of the pixels left\n", done, 100.0 * active / double(pixels));
+        printf("  %u samples: %.1f %% of the pixels left\n", done, 100.0 * active / double(work));
       }
     }
-    const double dt = since(tb), each = dt / n * double(pixels) / double(std::max(traced, 1u));
+    const double dt = since(tb), each = dt / n * double(work) / double(std::max(traced, 1u));
     if (!trials) {
       perSample = each;
     }
@@ -1596,7 +1604,7 @@ RenderResult Builder::render()
     state.samples = total;
     state.stage = nullptr;
     state.seconds = since(t1);
-    state.activeFraction = double(active) / double(pixels);
+    state.activeFraction = double(active) / double(work);
     state.width = int(params.width);
     state.height = int(params.height);
     state.exposure = scene.settings.filmExposure;
@@ -1632,6 +1640,10 @@ RenderResult Builder::render()
   r.height = int(params.height);
   r.pixels.resize(pixels);
   gpu.read(accum, r.pixels.data(), pixels * 16);
+  const size_t first = size_t(firstRow) * params.width, end = size_t(lastRow) * params.width;
+  for (size_t i = first; i < end; ++i) r.averageSamples += r.pixels[i].w / double(pixels);
+  // Unowned rows are discarded after readback. Keep normalization finite.
+  for (auto &pixel : r.pixels) if (pixel.w == 0) pixel.w = 1;
   std::vector<float> plain;
   if (aux.buffer) {
     std::vector<vec4> a(pixels * 2);
@@ -1645,18 +1657,15 @@ RenderResult Builder::render()
       r.normal[i] = vec4(vec3(a[i * 2 + 1]) / r.pixels[i].w, 1);
     }
   }
-  for (vec4 &p : r.pixels) {
-    r.averageSamples += p.w / double(pixels);
-  }
   if (options.history) {
     // Half the difference between two halves of the samples.
     std::vector<vec4> both(pixels * 2);
     gpu.read(accum, both.data(), both.size() * 16);
     r.noise.resize(pixels);
-    for (size_t i = 0; i < pixels; i++) r.noise[i] = vec4(vec3(both[i] - 2.0f * both[pixels + i]) / both[i].w * scene.settings.filmExposure, plain[i]);
+    for (size_t i = 0; i < pixels; i++) r.noise[i] = vec4(vec3(both[i] - 2.0f * both[pixels + i]) / r.pixels[i].w * scene.settings.filmExposure, plain[i]);
   }
   r.passes = readPasses(r.pixels);
-  if (options.history) {
+  if (options.history && firstRow == 0) {
     lookBack();
   }
   if (scene.passes & (1 << 5)) {
@@ -1869,9 +1878,106 @@ std::vector<Pass> Builder::readPasses(std::vector<vec4> &pixels)
   return r;
 }
 
+// Split inside one evaluated layer. Each worker owns its scene mutations, Vulkan
+// device and buffers. Only the first worker records temporal history (full image).
+static RenderResult traceLayer(Scene &scene, const RenderOptions &options)
+{
+  const int height = std::max(1, scene.settings.height * scene.settings.percentage / 100);
+  const int width = std::max(1, scene.settings.width * scene.settings.percentage / 100);
+  std::vector<int> devices = options.gpuIndices;
+  if (!options.cpu && options.multiGpu && devices.empty()) {
+    const auto names = Gpu::devices(options.validation);
+    for (int i = 0; i < int(names.size()); i++) {
+      devices.push_back(i);
+      if (options.verbose) printf("  GPU %d: %s\n", i, names[i].c_str());
+    }
+    if (devices.size() == 1) scene.warn("Only one compatible GPU found. Rendering on " + names.front());
+  }
+  const int count = std::min(height, int(devices.size()));
+  if (options.cpu || count < 2) {
+    return Builder(scene, options, count ? devices.front() : 0, 0, height).render();
+  }
+
+  const auto row = [&](int i) { return int(int64_t(height) * i / count); };
+  std::mutex progressMutex, previewMutex;
+  std::vector<uint32_t> samples(count);
+  double elapsed = 0;
+  std::vector<vec4> preview(options.preview ? size_t(width) * height : 0, vec4(0));
+  std::vector<Scene> copies(size_t(count - 1), scene);
+  std::atomic<bool> stop = false;
+  std::exception_ptr failure;
+  std::vector<std::future<RenderResult>> workers;
+  for (int i = 0; i < count; ++i) {
+    workers.push_back(std::async(std::launch::async, [&, i] {
+      RenderOptions opt = options;
+      opt.cancel = &stop;
+      opt.progress = [&](RenderProgress p) {
+        if (options.cancel && *options.cancel) stop = true;
+        if (!options.progress) return;
+        const std::lock_guard lock(progressMutex);
+        if (!p.stage) {
+          samples[i] = p.sample;
+          elapsed = std::max(elapsed, p.seconds);
+        }
+        p.seconds = elapsed;
+        p.sample = uint32_t(std::accumulate(samples.begin(), samples.end(), uint64_t(0)) / count);
+        if (p.sample) p.stage = nullptr;
+        options.progress(p);
+      };
+      if (options.preview) {
+        opt.preview = [&](RenderProgress p) {
+          const std::lock_guard lock(previewMutex);
+          const size_t a = size_t(row(i)) * width, b = size_t(row(i + 1)) * width;
+          std::copy(p.sums + a, p.sums + b, preview.begin() + a);
+          p.sums = preview.data();
+          options.preview(p);
+        };
+      }
+      try {
+        return Builder(i ? copies[i - 1] : scene, opt, devices[i], row(i), row(i + 1)).render();
+      }
+      catch (...) {
+        const std::lock_guard lock(progressMutex);
+        if (!failure) failure = std::current_exception();
+        stop = true;
+        return RenderResult{};
+      }
+    }));
+  }
+  for (auto &worker : workers) worker.wait();
+  if (failure) std::rethrow_exception(failure);
+  RenderResult result = workers.front().get();
+  for (int i = 1; i < count; ++i) {
+    RenderResult r = workers[i].get();
+    for (const auto &warning : copies[i - 1].warnings) scene.warn(warning);
+    auto merge = [&](auto &dest, const auto &source, int channels = 1) {
+      if (source.size() != dest.size()) throw std::runtime_error("incompatible GPU buffers");
+      if (source.empty()) return;
+      const size_t a = size_t(row(i)) * width * channels, b = size_t(row(i + 1)) * width * channels;
+      if (b > source.size()) throw std::runtime_error("incomplete GPU buffer");
+      std::copy(source.begin() + a, source.begin() + b, dest.begin() + a);
+    };
+    merge(result.pixels, r.pixels);
+    merge(result.albedo, r.albedo);
+    merge(result.normal, r.normal);
+    merge(result.noise, r.noise);
+    if (result.passes.size() != r.passes.size()) throw std::runtime_error("incompatible GPU passes");
+    for (size_t k = 0; k < r.passes.size(); k++) {
+      const Pass &p = r.passes[k];
+      if (p.name != result.passes[k].name || p.channels != result.passes[k].channels)
+        throw std::runtime_error("incompatible GPU pass " + p.name);
+      merge(result.passes[k].values, p.values, p.channels);
+    }
+    result.averageSamples += r.averageSamples;
+    result.setupSeconds = std::max(result.setupSeconds, r.setupSeconds);
+    result.renderSeconds = std::max(result.renderSeconds, r.renderSeconds);
+  }
+  return result;
+}
+
 RenderResult renderScene(Scene &scene, const RenderOptions &options)
 {
-  RenderResult r = Builder(scene, options).render();  // Its memory on the GPU is free again for the denoiser.
+  RenderResult r = traceLayer(scene, options);  // Its memory on the GPU is free again for the denoiser.
   if (scene.settings.denoise) {
     if (options.cancel && *options.cancel) {
       throw RenderCancelled{};

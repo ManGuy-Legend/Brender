@@ -1,6 +1,7 @@
 // brender-cli: path traces one frame of a .blend file.
 #include <windows.h>
 
+#include <charconv>
 #include <chrono>
 #include <climits>
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <string>
 
+#include "gpu/Vk.h"
 #include "render/Images.h"
 #include "render/Frame.h"
 
@@ -35,7 +37,9 @@ static int usage()
          "  --look \"px py pz tx ty tz\"  look from one point at another instead of using the scene camera\n"
          "  --no-compositor       skip the compositor\n"
          "  --keep-light          keep the light that Cycles loses to clamping and Russian roulette\n"
-         "  --device gpu|cpu      what renders, the graphics card unless given\n"
+         "  --device gpu|cpu|all  default GPU, CPU, or all compatible GPUs\n"
+         "  --list-gpus           list compatible GPUs\n"
+         "  --gpus 0,1            use specific GPUs for one frame together\n"
          "  --ser on|off|auto     shader execution reordering, by default used when it is faster for the scene\n"
          "  --validation          enable Vulkan validation\n"
          "  -v                    verbose\n");
@@ -82,7 +86,40 @@ int main(int argc, char **argv)
     else if (a == "--keep-light") opt.matchLoss = false;
     else if (a == "--validation") opt.validation = true;
     else if (a == "--denoiser") denoiser = next() == "optix" ? 1 : 0;
-    else if (a == "--device") opt.cpu = next() == "cpu";
+    else if (a == "--list-gpus") {
+      try {
+        int i = 0;
+        for (const auto &name : Gpu::devices()) printf("%d  %s\n", i++, name.c_str());
+        return i ? 0 : 1;
+      }
+      catch (const std::exception &e) {
+        fprintf(stderr, "%s\n", e.what());
+        return 1;
+      }
+    }
+    else if (a == "--device") {
+      const auto d = next();
+      if (d != "cpu" && d != "gpu" && d != "all") return usage();
+      opt.gpuIndices.clear();
+      opt.cpu = d == "cpu";
+      opt.multiGpu = d == "all";
+    }
+    else if (a == "--gpus") {
+      const std::string ids = next();
+      const char *p = ids.data(), *end = p + ids.size();
+      opt.gpuIndices.clear();
+      opt.cpu = false;
+      opt.multiGpu = true;
+      for (;;) {
+        int id;
+        auto [after, ec] = std::from_chars(p, end, id);
+        if (ec != std::errc{} || id < 0) return usage();
+        opt.gpuIndices.push_back(id);
+        if (after == end) break;
+        if (*after != ',') return usage();
+        p = after + 1;
+      }
+    }
     else if (a == "-v") opt.verbose = true;
     else if (a[0] == '-') return usage();
     else file = a;

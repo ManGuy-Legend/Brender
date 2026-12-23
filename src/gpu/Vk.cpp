@@ -4,6 +4,7 @@
 #include "Vk.h"
 #pragma warning(pop)
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -39,13 +40,75 @@ static CpuDevice *loadCpuDevice()
   return create();
 }
 
-Gpu::Gpu(bool validation, bool useCpu)
-{
-  if (useCpu) {
-    cpu = loadCpuDevice();
-    name = "CPU";
-    return;
+namespace {
+
+const std::vector<const char *> required = {
+    VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+    VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME};
+
+// Keep adapter filtering and device creation in sync. Request only the
+// features used by Brender, even when a driver exposes additional ones.
+struct DeviceFeatures {
+  VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT ser{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT};
+  VkPhysicalDeviceShaderAtomicFloatFeaturesEXT af{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
+  VkPhysicalDeviceRayTracingPipelineFeaturesKHR rt{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR, &af};
+  VkPhysicalDeviceRayQueryFeaturesKHR rq{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &rt};
+  VkPhysicalDeviceAccelerationStructureFeaturesKHR as{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &rq};
+  VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &as};
+  VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13};
+  VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12};
+  VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
+
+  explicit DeviceFeatures(bool reorder)
+  {
+    if (reorder) {
+      af.pNext = &ser;
+      ser.rayTracingInvocationReorder = VK_TRUE;
+    }
   }
+
+  // Check support when querying a physical device, enable the same set otherwise.
+  bool requiredFeatures(VkPhysicalDevice query = VK_NULL_HANDLE)
+  {
+    if (query) vkGetPhysicalDeviceFeatures2(query, &f2);
+    for (VkBool32 *feature : {&af.shaderBufferFloat32AtomicAdd, &rt.rayTracingPipeline, &rq.rayQuery, &as.accelerationStructure,
+                               &v13.synchronization2, &v13.maintenance4, &v12.bufferDeviceAddress, &v12.descriptorIndexing,
+                               &v12.runtimeDescriptorArray, &v12.shaderSampledImageArrayNonUniformIndexing,
+                               &v12.descriptorBindingPartiallyBound, &v12.descriptorBindingVariableDescriptorCount,
+                               &v12.scalarBlockLayout, &v12.hostQueryReset, &v12.vulkanMemoryModel, &v12.vulkanMemoryModelDeviceScope,
+                               &v11.variablePointers, &v11.variablePointersStorageBuffer, &f2.features.shaderInt64, &f2.features.shaderInt16}) {
+      if (query && !*feature) return false;
+      *feature = VK_TRUE;
+    }
+    return true;
+  }
+};
+
+// All logical devices share an instance. Volk's instance dispatch routes each
+// command to its own device, even when the cards use different drivers.
+struct Adapter {
+  VkPhysicalDevice handle;
+  std::string name;
+  float timestampPeriod;
+  bool discrete, reorder;
+  uint32_t family;
+};
+
+struct Vulkan {
+  VkInstance instance_ = VK_NULL_HANDLE;
+  VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
+  std::vector<Adapter> adapters;
+
+  explicit Vulkan(bool validation);
+  ~Vulkan()
+  {
+    if (messenger_) vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
+    if (instance_) vkDestroyInstance(instance_, nullptr);
+  }
+};
+
+Vulkan::Vulkan(bool validation)
+{
   vkCheck(volkInitialize(), "loading Vulkan");
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
   app.apiVersion = VK_API_VERSION_1_3;
@@ -72,95 +135,82 @@ Gpu::Gpu(bool validation, bool useCpu)
   vkEnumeratePhysicalDevices(instance_, &n, nullptr);
   std::vector<VkPhysicalDevice> devs(n);
   vkEnumeratePhysicalDevices(instance_, &n, devs.data());
-  std::set<std::string> exts;
-  int best = -1;
   for (VkPhysicalDevice d : devs) {
     VkPhysicalDeviceProperties p;
     vkGetPhysicalDeviceProperties(d, &p);
-    uint32_t c = 0;
-    vkEnumerateDeviceExtensionProperties(d, nullptr, &c, nullptr);
-    std::vector<VkExtensionProperties> e(c);
-    vkEnumerateDeviceExtensionProperties(d, nullptr, &c, e.data());
-    std::set<std::string> s;
-    for (const auto &x : e) {
-      s.insert(x.extensionName);
-    }
-    const int score = !s.count(VK_KHR_RAY_QUERY_EXTENSION_NAME) ? -1 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
-    if (score > best) {
-      best = score;
-      physical = d;
-      name = p.deviceName;
-      timestampPeriod = p.limits.timestampPeriod;
-      exts = s;
-    }
-  }
-  if (!physical) {
-    throw std::runtime_error("no GPU with ray query support");
-  }
-
-  uint32_t qn = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(physical, &qn, nullptr);
-  std::vector<VkQueueFamilyProperties> qf(qn);
-  vkGetPhysicalDeviceQueueFamilyProperties(physical, &qn, qf.data());
-  for (uint32_t i = 0; i < qn; i++) {
-    if ((qf[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) == (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) {
-      family = i;
+    if (p.apiVersion < VK_API_VERSION_1_3) continue;
+    uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(d, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> props(count);
+    vkEnumerateDeviceExtensionProperties(d, nullptr, &count, props.data());
+    std::set<std::string> extensions;
+    for (const auto &x : props) extensions.insert(x.extensionName);
+    if (!std::all_of(required.begin(), required.end(), [&](auto e) { return extensions.count(e); })) continue;
+    DeviceFeatures features(extensions.count(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME) != 0);
+    if (!features.requiredFeatures(d)) continue;
+    vkGetPhysicalDeviceQueueFamilyProperties(d, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(d, &count, families.data());
+    constexpr uint32_t flags = VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT;
+    for (uint32_t i = 0; i < count; ++i) {
+      if ((families[i].queueFlags & flags) != flags) continue;
+      adapters.push_back({d, p.deviceName, p.limits.timestampPeriod, p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
+                          features.ser.rayTracingInvocationReorder != 0, i});
       break;
     }
   }
+  std::stable_partition(adapters.begin(), adapters.end(), [](const Adapter &a) { return a.discrete; });
+}
 
-  std::vector<const char *> want = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
-                                    VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME,
-                                    VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME};
-  hasReorder = exts.count(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME) != 0;
+static const Vulkan &vulkan(bool validation)
+{
+  static const Vulkan context(validation);
+  return context;
+}
+
+}  // namespace
+
+std::vector<std::string> Gpu::devices(bool validation)
+{
+  std::vector<std::string> names;
+  for (const auto &adapter : vulkan(validation).adapters) names.push_back(adapter.name);
+  return names;
+}
+
+Gpu::Gpu(bool validation, bool useCpu, int index)
+{
+  if (useCpu) {
+    cpu = loadCpuDevice();
+    name = "CPU";
+    return;
+  }
+  const Vulkan &vk = vulkan(validation);
+  if (vk.adapters.empty()) throw std::runtime_error("no compatible Vulkan ray tracing GPU");
+  if (size_t(index) >= vk.adapters.size()) throw std::runtime_error("GPU index out of range");
+  const Adapter &adapter = vk.adapters[index];
+  physical = adapter.handle;
+  name = adapter.name;
+  timestampPeriod = adapter.timestampPeriod;
+  family = adapter.family;
+  auto want = required;
+  hasReorder = adapter.reorder;
   if (hasReorder) {
     want.push_back(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME);
   }
 
-  VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT ser{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT};
-  ser.rayTracingInvocationReorder = VK_TRUE;
-  VkPhysicalDeviceShaderAtomicFloatFeaturesEXT af{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
-  af.shaderBufferFloat32AtomicAdd = VK_TRUE;
-  af.pNext = hasReorder ? &ser : nullptr;
-  VkPhysicalDeviceRayTracingPipelineFeaturesKHR rt{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR, &af};
-  rt.rayTracingPipeline = VK_TRUE;
-  VkPhysicalDeviceRayQueryFeaturesKHR rq{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &rt};
-  rq.rayQuery = VK_TRUE;
-  VkPhysicalDeviceAccelerationStructureFeaturesKHR as{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &rq};
-  as.accelerationStructure = VK_TRUE;
-  VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, &as};
-  v13.synchronization2 = VK_TRUE;
-  v13.maintenance4 = VK_TRUE;
-  VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13};
-  v12.bufferDeviceAddress = VK_TRUE;
-  v12.descriptorIndexing = VK_TRUE;
-  v12.runtimeDescriptorArray = VK_TRUE;
-  v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-  v12.descriptorBindingPartiallyBound = VK_TRUE;
-  v12.descriptorBindingVariableDescriptorCount = VK_TRUE;
-  v12.scalarBlockLayout = VK_TRUE;
-  v12.hostQueryReset = VK_TRUE;
-  v12.vulkanMemoryModel = VK_TRUE;
-  v12.vulkanMemoryModelDeviceScope = VK_TRUE;
-  VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12};
-  v11.variablePointers = VK_TRUE;
-  v11.variablePointersStorageBuffer = VK_TRUE;
-  VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
-  f2.features.shaderInt64 = VK_TRUE;
-  f2.features.shaderInt16 = VK_TRUE;
-
+  DeviceFeatures features(hasReorder);
+  features.requiredFeatures();
   const float prio = 0.5f;
   VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   q.queueFamilyIndex = family;
   q.queueCount = 1;
   q.pQueuePriorities = &prio;
-  VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f2};
+  VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &features.f2};
   dci.queueCreateInfoCount = 1;
   dci.pQueueCreateInfos = &q;
   dci.enabledExtensionCount = uint32_t(want.size());
   dci.ppEnabledExtensionNames = want.data();
   vkCheck(vkCreateDevice(physical, &dci, nullptr, &device), "vkCreateDevice");
-  volkLoadDevice(device);
   vkGetDeviceQueue(device, family, 0, &queue);
 
   rtProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR};
@@ -174,7 +224,7 @@ Gpu::Gpu(bool validation, bool useCpu)
   ai.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
   ai.physicalDevice = physical;
   ai.device = device;
-  ai.instance = instance_;
+  ai.instance = vk.instance_;
   ai.vulkanApiVersion = VK_API_VERSION_1_3;
   ai.pVulkanFunctions = &vf;
   vkCheck(vmaCreateAllocator(&ai, &allocator), "vmaCreateAllocator");
@@ -211,10 +261,6 @@ Gpu::~Gpu()
     vmaDestroyAllocator(allocator);
     vkDestroyDevice(device, nullptr);
   }
-  if (messenger_) {
-    vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
-  }
-  vkDestroyInstance(instance_, nullptr);
 }
 
 Buffer Gpu::createBuffer(VkDeviceSize size, bool host)

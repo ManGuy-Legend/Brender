@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <stdexcept>
 
 #include "Vk.h"
@@ -13,6 +14,9 @@ namespace brw {
 std::vector<ShaderBlob> compileSlang(const std::string &dir, const std::string &file, const std::string &generated,
                                      const std::vector<std::string> &entries, bool cpu)
 {
+  // A cold cache entry and its generated source may be shared by several GPUs.
+  static std::mutex compiler;
+  const std::lock_guard lock(compiler);
   using Slang::ComPtr;
   namespace fs = std::filesystem;
 

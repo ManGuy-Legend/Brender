@@ -46,7 +46,8 @@ struct Accel {
 
 class Gpu {
  public:
-  Gpu(bool validation, bool cpu);
+  Gpu(bool validation, bool cpu, int index = 0);
+  static std::vector<std::string> devices(bool validation = false);
   ~Gpu();
   Gpu(const Gpu &) = delete;
 
@@ -89,8 +90,6 @@ class Gpu {
 
  private:
   Accel build(VkAccelerationStructureTypeKHR type, std::vector<VkAccelerationStructureGeometryKHR> &g, const std::vector<uint32_t> &counts);
-  VkInstance instance_ = VK_NULL_HANDLE;
-  VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
   std::vector<Image> images_;
   std::vector<VkSampler> samplers_;
   std::vector<Accel> accels_;

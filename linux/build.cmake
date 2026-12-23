@@ -1,0 +1,31 @@
+set(DEPS "${CMAKE_SOURCE_DIR}/build/deps" CACHE PATH "Linux dependency directory")
+set(BLENDER_SRC "${CMAKE_SOURCE_DIR}/build/blender" CACHE PATH "Blender source tree")
+set(SKY "${BLENDER_SRC}/intern/sky")
+set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
+find_package(Threads REQUIRED)
+find_package(TBB REQUIRED)
+find_package(Imath REQUIRED)
+add_library(blend STATIC src/blend/BlendFile.cpp)
+target_include_directories(blend PUBLIC src)
+target_link_libraries(blend PRIVATE zstd z)
+file(GLOB scene CONFIGURE_DEPENDS src/scene/*.cpp)
+list(FILTER scene EXCLUDE REGEX "(Evaluator|scene_dump)\\.cpp$")
+file(GLOB ui CONFIGURE_DEPENDS src/ui/*.cpp)
+list(FILTER ui EXCLUDE REGEX "Updater\\.cpp$")
+add_library(render STATIC ${scene} linux/Platform.cpp
+  src/nodes/NodeCompiler.cpp src/nodes/CurveTable.cpp src/nodes/Ies.cpp src/nodes/Sky.cpp
+  ${SKY}/source/sky_single_scattering.cpp ${SKY}/source/sky_multiple_scattering.cpp ${SKY}/source/sky_hosek.cpp
+  src/gpu/Vk.cpp src/gpu/Slang.cpp src/render/Renderer.cpp src/render/Geometry.cpp
+  src/render/Frame.cpp src/render/Denoise.cpp src/render/History.cpp src/render/Images.cpp src/render/LightTree.cpp)
+target_include_directories(render PUBLIC extern ${DEPS} ${DEPS}/include PRIVATE ${SKY}/include ${DEPS}/oidn/include ${DEPS}/slang/include)
+target_compile_definitions(render PUBLIC VK_NO_PROTOTYPES SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders")
+target_link_libraries(render PUBLIC blend PRIVATE Threads::Threads TBB::tbb Imath::Imath openvdb OpenImageIO OpenImageIO_Util OpenColorIO fmt dl
+  ${DEPS}/oidn/lib/libOpenImageDenoise.so ${DEPS}/slang/lib/libslang.so)
+add_executable(brender-cli src/main.cpp)
+target_link_libraries(brender-cli PRIVATE render)
+add_executable(Brender ${ui})
+target_link_libraries(Brender PRIVATE render bui::kit)
+install(TARGETS Brender brender-cli DESTINATION .)
+install(DIRECTORY shaders ${BLENDER_SRC}/release/datafiles/colormanagement DESTINATION .)
+install(DIRECTORY ${DEPS}/oidn/lib/ ${DEPS}/slang/lib/ DESTINATION lib FILES_MATCHING PATTERN "libOpenImageDenoise*.so*" PATTERN "libslang*.so*")
+install(FILES LICENSE DESTINATION .)

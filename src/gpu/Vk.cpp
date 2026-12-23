@@ -32,12 +32,16 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugMessage(VkDebugUtilsMessageSeverityFl
 
 static CpuDevice *loadCpuDevice()
 {
+#ifdef _WIN32
   const HMODULE dll = LoadLibraryW(L"brender_cpu.dll");
   const auto create = dll ? reinterpret_cast<CreateCpuDevice>(GetProcAddress(dll, "createCpuDevice")) : nullptr;
   if (!create) {
     throw std::runtime_error("rendering on the processor needs brender_cpu.dll and embree4.dll next to the program");
   }
   return create();
+#else
+  throw std::runtime_error("This Linux build requires a Vulkan GPU");
+#endif
 }
 
 namespace {
@@ -268,7 +272,11 @@ Buffer Gpu::createBuffer(VkDeviceSize size, bool host)
   Buffer b;
   b.size = std::max<VkDeviceSize>(size, 16);
   if (cpu) {
+#ifdef _WIN32
     b.mapped = _aligned_malloc(size_t(b.size), 64);
+#else
+    if (posix_memalign(&b.mapped, 64, size_t(b.size))) throw std::bad_alloc();
+#endif
     if (!b.mapped) {
       throw std::runtime_error("out of memory");
     }
@@ -299,7 +307,11 @@ Buffer Gpu::createBuffer(VkDeviceSize size, bool host)
 void Gpu::destroy(Buffer &b)
 {
   if (b.buffer && cpu) {
+#ifdef _WIN32
     _aligned_free(b.mapped);
+#else
+    free(b.mapped);
+#endif
   }
   else if (b.buffer) {
     vmaDestroyBuffer(allocator, b.buffer, b.alloc);

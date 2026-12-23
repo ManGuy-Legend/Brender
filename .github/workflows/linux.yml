@@ -1,0 +1,36 @@
+name: Linux
+on:
+  push:
+    branches: [linux-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: blender/blender
+          ref: 3af93cfbc6fa08a72c1a6f81f4985967b1805c1e
+          sparse-checkout: |
+            intern/sky
+            release/datafiles/colormanagement
+          path: build/blender
+      - run: bash linux/deps.sh
+      - run: |
+          cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/linux --parallel 3 -- -k 0
+          cmake --install build/linux --prefix "$PWD/build/Brender"
+      - run: |
+          cd build
+          Brender/Brender --screenshot test.png
+          file test.png | grep '1360 x 820'
+          Brender/brender-cli --list-gpus || test "$?" = 1
+          tar czf Brender-linux-x86_64.tar.gz Brender
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Brender-linux-x86_64
+          path: build/Brender-linux-x86_64.tar.gz

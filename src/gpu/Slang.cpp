@@ -1,5 +1,10 @@
+#ifdef _WIN32
 #include <slang/slang-com-ptr.h>
 #include <slang/slang.h>
+#else
+#include <slang-com-ptr.h>
+#include <slang.h>
+#endif
 
 #include <cstring>
 #include <filesystem>

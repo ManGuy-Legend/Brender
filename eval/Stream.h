@@ -1,6 +1,7 @@
 // Messages between Brender and brender-eval, the program that evaluates scenes with Blender's own code.
 // Every message is a byte count followed by that many bytes, the first one tells its kind.
 #pragma once
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #  define WIN32_LEAN_AND_MEAN
 #endif
@@ -8,6 +9,7 @@
 #  define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -121,6 +123,7 @@ class Reader {
   size_t at_ = 1;
 };
 
+#ifdef _WIN32
 inline void transfer(HANDLE pipe, void *p, size_t n, bool write)
 {
   uint8_t *b = static_cast<uint8_t *>(p);
@@ -150,5 +153,6 @@ inline Reader receive(HANDLE pipe)
   transfer(pipe, d.data(), d.size(), false);
   return Reader(std::move(d));
 }
+#endif
 
 }  // namespace stream

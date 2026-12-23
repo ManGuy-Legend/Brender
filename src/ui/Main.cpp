@@ -1,9 +1,11 @@
 // Brender's window: opens a .blend file, edits its render settings and shows the render.
+#ifdef _WIN32
 #include <windows.h>
 
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -17,7 +19,10 @@
 #include "BUI_kit.h"
 #include "RenderJob.h"
 #include "SavedJob.h"
+#ifdef _WIN32
 #include "Updater.h"
+#endif
+#include "version.h"
 #include "Viewport.h"
 #include "render/Images.h"
 
@@ -93,15 +98,19 @@ class App {
   void findResume();
   void cancel();
   void useFileSampling();
+#ifdef _WIN32
   void update();
   void showUpdate();
   void saveSettings();
+#endif
   void message(const std::string &text, bool error = false);
   void addRecent(const std::string &path);
   void rebuildRecent();
   bool closing();
 
+#ifdef _WIN32
   static LRESULT CALLBACK dropProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data);
+#endif
 
   static App *self_;
   std::string colorConfig_;
@@ -145,29 +154,42 @@ class App {
   RenderRequest resume_;             // What Resume Animation would go on with.
   std::string resumeKey_;            // What it was found for.
   bool canResume_ = false, hasRecord_ = false, animation_ = false;
+#ifdef _WIN32
   Updater updater_;
   Updater::Step updateStep_ = Updater::Step::None;  // The last one that was told to the user.
   BKNode *updateButton_ = nullptr;
   fs::path settingsFile_;            // Of the program itself, not of renders.
   bool checkUpdates_ = true;
+#endif
 };
 
 App *App::self_ = nullptr;
 
 App::App(std::string shaderDir, std::string colorConfig)
-    : colorConfig_(colorConfig), job_(std::move(shaderDir), colorConfig, [] { BK_window_wake(); }), updater_([] { BK_window_wake(); })
+    : colorConfig_(colorConfig), job_(std::move(shaderDir), colorConfig, [] { BK_window_wake(); })
+#ifdef _WIN32
+    , updater_([] { BK_window_wake(); })
+#endif
 {
   self_ = this;
+#ifdef _WIN32
   if (const char *dir = getenv("APPDATA")) {
+#else
+  const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+  const std::string dir = config && *config ? config : home ? std::string(home) + "/.config" : "";
+  if (!dir.empty()) {
+#endif
     recentFile_ = fs::path(dir) / "Brender" / "recent-files.txt";
     queueFile_ = (fs::path(dir) / "Brender" / "blend-queue.txt").string();
     queue_ = loadQueue(queueFile_);
     jobFolder_ = (fs::path(dir) / "Brender" / "animations").string();
+#ifdef _WIN32
     settingsFile_ = fs::path(dir) / "Brender" / "settings.txt";
     std::ifstream settings(settingsFile_);
     for (std::string line; std::getline(settings, line);) {
       if (line == "check-updates=0") checkUpdates_ = false;
     }
+#endif
     const fs::path former = fs::path(dir) / "Blender Rewrite" / "recent-files.txt";  // From before the app was renamed.
     std::error_code none;
     std::ifstream in(fs::exists(recentFile_, none) ? recentFile_ : former);
@@ -355,6 +377,7 @@ BKNode *App::buildMenus()
               item("Cancel Render", "CANCEL", "Esc", [this] { cancel(); })});
   menuButton(bar, "View",
              {item("Fit in View", nullptr, "Home", [this] { view_.fit(); }), item("Zoom 1:1", nullptr, "1", [this] { view_.setZoom(1); }), item("Zoom 2:1", nullptr, nullptr, [this] { view_.setZoom(2); })});
+#ifdef _WIN32
   menuButton(bar, "Help",
              {item("Check for Updates", "IMPORT", nullptr, [this] {
                 updateStep_ = Updater::Step::None;  // Tell the result even when it is the same as before.
@@ -362,6 +385,7 @@ BKNode *App::buildMenus()
                 refresh();
               }),
               item("What's New", "WORLD", nullptr, [] { ShellExecuteA(nullptr, "open", Updater::page(), nullptr, nullptr, SW_SHOWNORMAL); })});
+#endif
   return bar;
 }
 
@@ -410,9 +434,11 @@ void App::buildProperties(BKNode *column)
 {
   Settings &s = settings_;
 
+#ifdef _WIN32
   updateButton_ = button(column, "", "IMPORT", "", [this] { update(); });
   BK_set_num(updateButton_, "height", 1.4);
   BK_set_num(updateButton_, "visible", 0);
+#endif
 
   BKNode *top = make("row", column);
   BK_set_num(top, "align", 1);
@@ -601,14 +627,16 @@ void App::buildProperties(BKNode *column)
   p = panel(column, "Program", "PREFERENCES", true);
   {
     BKNode *l = make("label");
-    BK_set_str(l, "text", (std::string("Brender ") + Updater::version()).c_str());
+    BK_set_str(l, "text", (std::string("Brender ") + BRENDER_VERSION_TEXT).c_str());
     row(p, "Version", l, nullptr);
+#ifdef _WIN32
     BKNode *on = check(p, "Check for Updates at Start", &checkUpdates_, "Ask GitHub for the newest version when the program starts.\nNothing is downloaded or installed without a click");
     const Action changed = onChange_[on];
     onChange_[on] = [this, changed] {
       changed();
       saveSettings();
     };
+#endif
   }
 
   warningsPanel_ = panel(column, "Warnings", "ERROR");
@@ -874,7 +902,9 @@ void App::refresh()
       message(s.saved.empty() ? "Finished in " + timeText(s.seconds) : "Saved " + s.saved);
     }
   }
+#ifdef _WIN32
   showUpdate();
+#endif
 
   if (wasRunning_ && !s.running && animation_) {
     if (s.error.empty() && !s.cancelled) {
@@ -915,7 +945,9 @@ void App::addRecent(const std::string &path)
   for (const std::string &r : recent_) {
     out << r << "\n";
   }
+#ifdef _WIN32
   BK_shell_add_recent(path.c_str());
+#endif
 }
 
 void App::open(const std::string &path)
@@ -962,7 +994,11 @@ void App::askOpen(bool queue)
   }
   const std::string from = queue && !queue_.empty() ? queue_.back().file :
                            !file_.empty() ? file_ : recent_.empty() ? "" : recent_.front();
+#ifdef _WIN32
   const std::string dir = from.empty() ? (getenv("USERPROFILE") ? getenv("USERPROFILE") : "C:\\") : fs::path(from).parent_path().string();
+#else
+  const std::string dir = from.empty() ? (getenv("HOME") ? getenv("HOME") : "/") : fs::path(from).parent_path().string();
+#endif
   const char *filters[] = {"Blender Files\t*.blend", "All Files\t*"};
   char **paths = nullptr;
   const int count = BK_file_dialog(queue ? "Add .blend Files to Queue" : "Open Blender File", 0, dir.c_str(), nullptr,
@@ -1240,6 +1276,7 @@ void App::resume()
   sync();
 }
 
+#ifdef _WIN32
 // The button follows what the updater does, results are told once.
 void App::showUpdate()
 {
@@ -1324,6 +1361,7 @@ void App::saveSettings()
   fs::create_directories(settingsFile_.parent_path(), ec);
   std::ofstream(settingsFile_) << "check-updates=" << (checkUpdates_ ? 1 : 0) << "\n";
 }
+#endif
 
 void App::cancel()
 {
@@ -1338,15 +1376,22 @@ bool App::closing()
   pauseQueue_ = true;
   job_.cancel();
   if (!job_.wait(0.3)) {
+#ifdef _WIN32
     ShowWindow(HWND(BK_window_handle(window_)), SW_HIDE);
+#endif
     if (!job_.wait(5)) {
+#ifdef _WIN32
       TerminateProcess(GetCurrentProcess(), 0);
+#else
+      std::_Exit(0);
+#endif
     }
   }
   if (queueRunning_ && !job_.state().running) checkQueue(job_.state());
   return true;
 }
 
+#ifdef _WIN32
 LRESULT CALLBACK App::dropProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data)
 {
   if (msg == WM_DROPFILES) {
@@ -1358,6 +1403,7 @@ LRESULT CALLBACK App::dropProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_P
   }
   return DefSubclassProc(hwnd, msg, wp, lp);
 }
+#endif
 
 int App::run(const std::string &file, bool startRender)
 {
@@ -1371,6 +1417,7 @@ int App::run(const std::string &file, bool startRender)
   cb.on_close = [](void *data, BKWindow *) { return int(static_cast<App *>(data)->closing()); };
   BK_window_set_callbacks(window_, &cb);
   BK_window_wm(window_, "minsize", 800, 500);
+#ifdef _WIN32
   const HWND hwnd = HWND(BK_window_handle(window_));
   for (const auto &[kind, metric] : {std::pair(ICON_BIG, SM_CXICON), std::pair(ICON_SMALL, SM_CXSMICON)}) {
     const int size = GetSystemMetricsForDpi(metric, GetDpiForWindow(hwnd));
@@ -1380,13 +1427,16 @@ int App::run(const std::string &file, bool startRender)
   DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
   SetWindowSubclass(hwnd, dropProc, 1, DWORD_PTR(this));
   DragAcceptFiles(hwnd, TRUE);
+#endif
   if (!file.empty()) {
     open(file);
   }
   BK_window_show(window_);
+#ifdef _WIN32
   if (checkUpdates_) {
     updater_.check(false);
   }
+#endif
   if (startRender) {
     render(false);
   }
@@ -1418,28 +1468,42 @@ bool App::screenshot(const std::string &path, const std::string &file, int w, in
 }  // namespace
 
 // Brender [file.blend] [--render] [--screenshot image.png]
+#ifdef _WIN32
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+#else
+int main(int argc, char **argv)
+#endif
 {
+#ifdef _WIN32
+  const int argc = __argc;
+  auto argv = __argv;
+#endif
   std::string file, shot;
   bool render = false;
-  for (int i = 1; i < __argc; i++) {
-    const std::string a = __argv[i];
+  for (int i = 1; i < argc; i++) {
+    const std::string a = argv[i];
     if (a == "--render") {
       render = true;
     }
-    else if (a == "--screenshot" && i + 1 < __argc) {
-      shot = __argv[++i];
+    else if (a == "--screenshot" && i + 1 < argc) {
+      shot = argv[++i];
     }
     else {
       file = a;
     }
   }
+#ifdef _WIN32
   char exe[MAX_PATH];
   GetModuleFileNameA(nullptr, exe, MAX_PATH);
+#else
+  const auto exe = fs::read_symlink("/proc/self/exe");
+#endif
   const fs::path dir = fs::path(exe).parent_path();
   const std::string shaders = fs::exists(dir / "shaders") ? (dir / "shaders").string() : SHADER_DIR;
   BK_set_theme("dark");
+#ifdef _WIN32
   BK_set_scale(std::max(1.0f, float(GetDpiForSystem()) / 96));  // Before the widgets are made, some take sizes in pixels.
+#endif
   App app(shaders, (dir / "colormanagement" / "config.ocio").string());
   if (!shot.empty()) {
     return app.screenshot(shot, file, 1360, 820) ? 0 : 1;

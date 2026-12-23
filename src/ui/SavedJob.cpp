@@ -11,6 +11,22 @@ namespace brw {
 
 namespace fs = std::filesystem;
 
+static bool samePath(const fs::path &a, const fs::path &b)
+{
+#ifdef _WIN32
+  return _wcsicmp(a.c_str(), b.c_str()) == 0;
+#else
+  return a == b;
+#endif
+}
+
+static bool isBlend(const fs::path &p)
+{
+  auto ext = p.extension().string();
+  for (char &c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  return ext == ".blend";
+}
+
 // Calls f(name, value) for everything that is stored.
 template<typename F> static void fields(Settings &s, const std::string &prefix, const F &f)
 {
@@ -146,9 +162,9 @@ std::optional<RenderRequest> loadJob(const std::string &folder, const std::strin
 void queueBlendFile(RenderQueue &queue, const std::string &path)
 {
   const fs::path file = fs::absolute(path).lexically_normal();
-  if (_wcsicmp(file.extension().c_str(), L".blend") != 0) throw std::runtime_error("Choose a .blend file");
+  if (!isBlend(file)) throw std::runtime_error("Choose a .blend file");
   for (const auto &job : queue) {
-    if (_wcsicmp(file.c_str(), fs::path(job.file).c_str()) == 0) throw std::runtime_error("Already queued");
+    if (samePath(file, job.file)) throw std::runtime_error("Already queued");
   }
 
   RenderRequest r;
@@ -172,7 +188,7 @@ void queueBlendFile(RenderQueue &queue, const std::string &path)
     const fs::path sample = framePath(candidate.string(), r.format, 1048574);
     return std::any_of(queue.begin(), queue.end(), [&](const RenderRequest &other) {
       const fs::path existing = framePath(other.output, other.format, 1048574);
-      return _wcsicmp(sample.c_str(), existing.c_str()) == 0;
+      return samePath(sample, existing);
     });
   };
   fs::path target = output;
@@ -207,7 +223,7 @@ RenderQueue loadQueue(const std::string &path)
   std::ifstream in(path);
   RenderQueue queue;
   while (auto r = readRequest(in)) {
-    if (_wcsicmp(fs::path(r->file).extension().c_str(), L".blend") == 0 && !r->output.empty() && r->first >= -1048574 && r->first <= r->last &&
+    if (isBlend(r->file) && !r->output.empty() && r->first >= -1048574 && r->first <= r->last &&
         r->last <= 1048574 && r->step <= 10000) queue.push_back(std::move(*r));
   }
   return queue;

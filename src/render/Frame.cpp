@@ -42,7 +42,7 @@ bool isFinished(const std::string &path, int64_t since)
   }
   const auto size = std::filesystem::file_size(path, ec);
   // Some file systems only keep every other second.
-  return !ec && size > 0 && std::chrono::duration_cast<std::chrono::seconds>(std::chrono::clock_cast<std::chrono::system_clock>(written).time_since_epoch()).count() + 2 >= since;
+  return !ec && size > 0 && std::chrono::duration_cast<std::chrono::seconds>(std::chrono::file_clock::to_sys(written).time_since_epoch()).count() + 2 >= since;
 }
 
 Frame FrameRenderer::render(const FrameRequest &rq, const RenderOptions &options)

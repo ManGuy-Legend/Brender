@@ -1,5 +1,10 @@
 // brender-cli: path traces one frame of a .blend file.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <cstdlib>
+#include "version.h"
+#endif
 
 #include <charconv>
 #include <chrono>
@@ -127,8 +132,12 @@ int main(int argc, char **argv)
   if (file.empty()) {
     return usage();
   }
+#ifdef _WIN32
   char exe[MAX_PATH];
   GetModuleFileNameA(nullptr, exe, MAX_PATH);
+#else
+  const auto exe = std::filesystem::read_symlink("/proc/self/exe");
+#endif
   const std::filesystem::path dir = std::filesystem::path(exe).parent_path();
   opt.colorConfig = (dir / "colormanagement" / "config.ocio").string();
   opt.shaderDir = std::filesystem::exists(dir / "shaders") ? (dir / "shaders").string() : SHADER_DIR;

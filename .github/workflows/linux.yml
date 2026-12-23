@@ -15,9 +15,7 @@ jobs:
         with:
           repository: blender/blender
           ref: 3af93cfbc6fa08a72c1a6f81f4985967b1805c1e
-          sparse-checkout: |
-            intern/sky
-            release/datafiles/colormanagement
+          sparse-checkout: intern/sky
           path: build/blender
       # Ubuntu 24.04 has OCIO 2.1, compatible with Blender 4.2's AgX config.
       - uses: actions/checkout@v4
@@ -33,7 +31,7 @@ jobs:
           cmake --install build/linux --prefix "$PWD/build/Brender"
       - run: |
           cd build
-          scene=blender/release/datafiles/startup.blend
+          scene=color/release/datafiles/startup.blend
           Brender/brender-cli "$scene" --list-cameras | grep -Fx Camera
           Brender/Brender "$scene" --screenshot test.png
           file test.png | grep '1360 x 820'

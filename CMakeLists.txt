@@ -93,6 +93,7 @@ add_custom_command(TARGET runtime POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_di
 
 # The manifest makes file names UTF-8 in every Windows call.
 add_executable(brender-cli src/main.cpp src/brender.rc src/utf8.manifest)
+set_source_files_properties(src/brender.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/brender.ico)
 target_link_libraries(brender-cli PRIVATE render)
 
 # Desktop application.

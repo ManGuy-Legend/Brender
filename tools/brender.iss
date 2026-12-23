@@ -40,6 +40,11 @@ Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Type: files; Name: "{app}\shaders\*.slang"
 Type: filesandordirs; Name: "{app}\evaluation"
 
+[UninstallDelete]
+; Python stores compiled modules in there.
+Type: filesandordirs; Name: "{app}\evaluation"
+Type: dirifempty; Name: "{app}"
+
 [Icons]
 Name: "{autoprograms}\Brender"; Filename: "{app}\Brender.exe"
 Name: "{autodesktop}\Brender"; Filename: "{app}\Brender.exe"; Tasks: desktopicon

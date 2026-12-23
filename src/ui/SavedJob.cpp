@@ -31,6 +31,7 @@ static bool isBlend(const fs::path &p)
 template<typename F> static void fields(Settings &s, const std::string &prefix, const F &f)
 {
 #define FIELD(x) f(prefix + #x, s.x)
+  FIELD(cameraOverride);
   FIELD(width);
   FIELD(height);
   FIELD(percentage);

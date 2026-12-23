@@ -1452,6 +1452,14 @@ static void render_frame(stream::Reader &r)
   scene->r.size = r.get<int32_t>();
   const bool postprocess = r.get<uint8_t>() != 0;
   const bool animation = r.get<uint8_t>() != 0;
+  const std::string camera_name = r.str();
+  Object *camera = nullptr;
+  if (!camera_name.empty()) {
+    camera = BKE_scene_object_find_by_name(*g_main, scene, camera_name.c_str());
+    if (!camera || camera->type != OB_CAMERA) {
+      throw std::runtime_error("Camera not found: " + camera_name);
+    }
+  }
   SET_FLAG_FROM_TEST(scene->r.scemode, postprocess, R_DOCOMP);
   if (!postprocess) {
     scene->r.scemode &= ~R_DOSEQ;
@@ -1472,7 +1480,7 @@ static void render_frame(stream::Reader &r)
     CLG_type_filter_include("render", 6);
     CLG_level_set(CLG_LEVEL_INFO);
   }
-  RE_RenderFrame(re, g_main, scene, nullptr, nullptr, frame, 0.0f, false);
+  RE_RenderFrame(re, g_main, scene, nullptr, camera, frame, 0.0f, false);
   RE_SetReports(re, nullptr);
   std::string error;
   for (const Report &report : reports.list) {

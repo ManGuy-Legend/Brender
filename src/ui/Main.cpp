@@ -68,7 +68,7 @@ class App {
   BKNode *number(BKNode *panel, const char *label, int *value, double min, double max, const char *tip);
   BKNode *number(BKNode *panel, const char *label, float *value, double min, double max, double step, int precision, const char *tip);
   BKNode *check(BKNode *panel, const char *label, bool *value, const char *tip);
-  BKNode *choice(BKNode *panel, const char *label, int *value, std::vector<const char *> names, const char *tip);
+  BKNode *choice(BKNode *panel, const char *label, int *value, std::vector<const char *> names, const char *tip, int offset = 0);
   BKNode *button(BKNode *parent, const char *text, const char *icon, const char *tip, Action action);
   void menuButton(BKNode *parent, const char *text, std::vector<BKMenuSpec> items);
   BKMenuSpec item(const char *text, const char *icon, const char *shortcut, Action action);
@@ -106,6 +106,10 @@ class App {
   void message(const std::string &text, bool error = false);
   void addRecent(const std::string &path);
   void rebuildRecent();
+  void setCameras(const Scene &scene);
+  BKNode *cameraPanel_ = nullptr;
+  std::vector<std::pair<BKNode *, std::string>> cameraButtons_;
+  std::string activeCamera_;
   bool closing();
 
 #ifdef _WIN32
@@ -295,16 +299,16 @@ BKNode *App::check(BKNode *panel, const char *label, bool *value, const char *ti
   return row(panel, "", n, tip);
 }
 
-BKNode *App::choice(BKNode *panel, const char *label, int *value, std::vector<const char *> names, const char *tip)
+BKNode *App::choice(BKNode *panel, const char *label, int *value, std::vector<const char *> names, const char *tip, int offset)
 {
   BKNode *n = make("dropdown");
   BK_set_strs(n, "items", names.data(), int(names.size()));
-  onChange_[n] = [this, n, value] {
-    *value = int(BK_get_num(n, "value"));
+  onChange_[n] = [this, n, value, offset] {
+    *value = offset + int(BK_get_num(n, "value"));
     refresh();
   };
-  sync_.push_back([n, value] {
-    BK_set_num(n, "value", *value);
+  sync_.push_back([n, value, offset] {
+    BK_set_num(n, "value", *value - offset);
     BK_set_num(n, "default", *value);
   });
   return row(panel, label, n, tip);
@@ -459,8 +463,14 @@ void App::buildProperties(BKNode *column)
   BKNode *engine = make("column", column);
   static int engineIndex = 0;  // The only one so far.
   needFile_.push_back(choice(engine, "Render Engine", &engineIndex, {"Sloples"}, "Engine to use for rendering"));
+#ifdef _WIN32
   deviceNode_ = choice(engine, "Device", &device_, {"CPU", "GPU", "All GPUs"}, "Device for individual renders and the whole queue. Each GPU needs room for the scene");
+#else
+  deviceNode_ = choice(engine, "Device", &device_, {"GPU", "All GPUs"}, "Each GPU needs room for the scene", 1);
+#endif
 
+  cameraPanel_ = panel(column, "Cameras", "CAMERA_DATA");
+  setCameras({});
   BKNode *p = panel(column, "Render Queue", "RENDER_ANIMATION");
   queueAdd_ = button(p, "Add .blend Files...", "FILE_FOLDER", "Select one or more Blender files to render in order", [this] { askOpen(true); });
   queueList_ = make("dropdown", p);
@@ -530,7 +540,9 @@ void App::buildProperties(BKNode *column)
       BK_set_num(on, "default", settings_.denoise);
     });
     needFile_.push_back(on);
+#ifdef _WIN32
     denoiseNodes_.push_back(choice(d, "Denoiser", &s.denoiser, {"OpenImageDenoise", "OptiX"}, "OpenImageDenoise: better quality, on any device.\nOptiX: faster, needs an NVIDIA graphics card"));
+#endif
     denoiseNodes_.push_back(choice(d, "Passes", &s.denoisePasses, {"None", "Albedo", "Albedo and Normal"}, "Passes that help the denoiser to tell noise from detail"));
     prefilterNode_ = choice(d, "Prefilter", &s.denoisePrefilter, {"None", "Fast", "Accurate"},
                             "None: use when the passes are free of noise.\nFast: denoise the image and the noisy passes together.\nAccurate: denoise the passes first");
@@ -792,6 +804,11 @@ void App::refresh()
   }
   const bool idle = !s.running && !queueRunning_;
   const bool ready = !file_.empty() && idle;
+  const auto &selected = settings_.cameraOverride.empty() ? activeCamera_ : settings_.cameraOverride;
+  for (const auto &[node, name] : cameraButtons_) {
+    enable(node, ready);
+    BK_set_str(node, "icon", selected == name ? "RADIOBUT_ON" : "RADIOBUT_OFF");
+  }
   enable(deviceNode_, idle);
   enable(queueAdd_, idle);
   enable(queueStart_, !queue_.empty() && (idle || queueRunning_));
@@ -950,6 +967,36 @@ void App::addRecent(const std::string &path)
 #endif
 }
 
+void App::setCameras(const Scene &scene)
+{
+  cameraButtons_.clear();
+  activeCamera_ = scene.activeCamera;
+  while (BK_node_child_count(cameraPanel_)) {
+    BKNode *child = BK_node_child(cameraPanel_, 0);
+    onClick_.erase(child);
+    BK_node_remove(cameraPanel_, child);
+    BK_node_free(child);
+  }
+  if (scene.cameraNames.empty()) {
+    BK_set_str(make("label", cameraPanel_), "text", file_.empty() ? "Open a .blend file" : "No cameras in scene");
+  }
+  for (const auto &name : scene.cameraNames) {
+    BKNode *b = button(cameraPanel_, name.c_str(), "RADIOBUT_OFF", "Render stills and animations from this camera", [this, name] {
+      settings_.cameraOverride = name;
+      for (auto &item : queue_) {
+        if (item.file == file_ && !item.resume) {
+          item.settings.cameraOverride = name;
+          updateQueue(true);
+          break;
+        }
+      }
+      refresh();
+    });
+    BK_set_str(b, "text_align", "left");
+    cameraButtons_.emplace_back(b, name);
+  }
+}
+
 void App::open(const std::string &path)
 {
   if (queueRunning_ || job_.state().running) {
@@ -962,6 +1009,7 @@ void App::open(const std::string &path)
     job_.clearResult();
     file_ = full;
     original_ = settings_ = s.settings;
+    setCameras(s);
     settings_.samples = Settings::defaultSamples;
     settings_.adaptive = false;
     settings_.adaptiveMinSamples = 0;
@@ -1061,6 +1109,7 @@ void App::addQueueFiles(const std::vector<std::string> &paths)
   for (const auto &path : paths) {
     try {
       queueBlendFile(queue_, path);
+      if (queue_.back().file == file_) queue_.back().settings.cameraOverride = settings_.cameraOverride;
     }
     catch (const std::exception &e) {
       if (problem.empty()) problem = fs::path(path).filename().string() + " - " + e.what();
@@ -1153,6 +1202,12 @@ void App::startQueueItem()
   queueIndex_ = queueSaved_ = 0;
   file_ = r.file;
   original_ = r.original;
+  try {
+    setCameras(loadScene(file_, INT_MIN, true));
+  }
+  catch (const std::exception &) {
+    setCameras({});  // The render job reports file errors.
+  }
   frame_ = r.first;
   showRequest(r);
   const auto name = fs::path(file_).filename().string();

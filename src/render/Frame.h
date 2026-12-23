@@ -11,7 +11,7 @@
 namespace brw {
 
 struct FrameRequest {
-  std::string file;
+  std::string file, camera;
   int frame = INT_MIN;       // INT_MIN: the one stored in the file.
   bool compositor = true;
   bool animation = false;    // More frames follow.

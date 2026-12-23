@@ -359,6 +359,7 @@ void RenderJob::run(RenderRequest rq)
       };
       FrameRequest fr;
       fr.file = rq.file;
+      fr.camera = rq.settings.cameraOverride;
       fr.frame = frame;
       fr.compositor = rq.compositor;
       fr.animation = count > 1;

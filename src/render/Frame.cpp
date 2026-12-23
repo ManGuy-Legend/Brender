@@ -41,8 +41,13 @@ bool isFinished(const std::string &path, int64_t since)
     return false;
   }
   const auto size = std::filesystem::file_size(path, ec);
+#ifdef _WIN32
+  const auto timestamp = std::chrono::clock_cast<std::chrono::system_clock>(written);
+#else
+  const auto timestamp = std::chrono::file_clock::to_sys(written);
+#endif
   // Some file systems only keep every other second.
-  return !ec && size > 0 && std::chrono::duration_cast<std::chrono::seconds>(std::chrono::file_clock::to_sys(written).time_since_epoch()).count() + 2 >= since;
+  return !ec && size > 0 && std::chrono::duration_cast<std::chrono::seconds>(timestamp.time_since_epoch()).count() + 2 >= since;
 }
 
 Frame FrameRenderer::render(const FrameRequest &rq, const RenderOptions &options)
@@ -74,7 +79,7 @@ Frame FrameRenderer::render(const FrameRequest &rq, const RenderOptions &options
 
   // Without the evaluation, only what this program understands by itself is rendered.
   if (!Evaluator::available() || getenv("BRENDER_NO_EVALUATION")) {
-    Scene s = loadScene(rq.file, rq.frame);
+    Scene s = loadScene(rq.file, rq.frame, false, rq.camera);
     if (rq.edit) rq.edit(s.settings);
     f.settings = s.settings;
     f.number = s.frame;
@@ -99,6 +104,7 @@ Frame FrameRenderer::render(const FrameRequest &rq, const RenderOptions &options
   f.number = rq.frame == INT_MIN ? ev.currentFrame() : rq.frame;
   f.settings = loadScene(ev.copyPath(), f.number, true).settings;
   if (rq.edit) rq.edit(f.settings);
+  f.settings.cameraOverride = rq.camera;
   Evaluator::Image image = ev.render(f.number, f.settings, rq.compositor, rq.animation, [&](Scene &s) {
     const int w = s.settings.width, h = s.settings.height;
     if (rq.edit) rq.edit(s.settings);

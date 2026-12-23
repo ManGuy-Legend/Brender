@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends ninja-build libopenimageio-dev libopencolorio-dev libopenvdb-dev libglm-dev libtbb-dev libzstd-dev zlib1g-dev libfmt-dev libimath-dev libx11-dev libvulkan1 libxext-dev
+sudo apt-get install -y --no-install-recommends libboost-dev ninja-build libopenimageio-dev libopencolorio-dev libopenvdb-dev libglm-dev libtbb-dev libzstd-dev zlib1g-dev libfmt-dev libimath-dev libx11-dev libvulkan1 libxext-dev
 mkdir -p build/deps/{Volk,vma,slang,oidn}
 cd build/deps
-curl -fsSL --retry 3 https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.321.tar.gz | tar xz --strip-components=1
+curl -fsSL --retry 3 https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.363.tar.gz | tar xz --strip-components=1
 for f in volk.h volk.c; do
   curl -fsSL --retry 3 "https://raw.githubusercontent.com/zeux/volk/vulkan-sdk-1.4.321.0/$f" -o "Volk/$f"
 done

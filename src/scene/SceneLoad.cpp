@@ -642,7 +642,7 @@ static void readCamera(Loader &ld, const Ref &ca, const mat4 &matrix)
   }
 }
 
-Scene loadScene(const std::string &path, int frame, bool settingsOnly)
+Scene loadScene(const std::string &path, int frame, bool settingsOnly, const std::string &cameraOverride)
 {
   Scene s;
   s.file = std::make_shared<BlendFile>();
@@ -658,6 +658,31 @@ Scene loadScene(const std::string &path, int frame, bool settingsOnly)
   s.frame = frame == INT_MIN ? sc.sub("r").i("cfra") : frame;
   Loader ld{s, f, {}, {}, {}, {}};
   readSettings(ld, sc);
+  Ref cam = sc.ptr("camera");
+  if (cam) s.activeCamera = cam.idName();
+  if (settingsOnly || !cameraOverride.empty()) {
+    // Traverse the scene's collections, including cameras excluded from a view layer.
+    std::set<uint64_t> visited;
+    std::vector<Ref> pending{sc.ptr("master_collection")};
+    std::map<std::string, Ref> cameras;
+    while (!pending.empty()) {
+      const Ref col = pending.back();
+      pending.pop_back();
+      if (!col || !visited.insert(col.address()).second) continue;
+      for (const Ref &item : col.list("gobject")) {
+        const Ref ob = item.ptr("ob");
+        if (ob && ob.i("type") == 11 /* OB_CAMERA */) cameras.emplace(ob.idName(), ob);
+      }
+      for (const Ref &child : col.list("children")) pending.push_back(child.ptr("collection"));
+    }
+    for (const auto &entry : cameras) s.cameraNames.push_back(entry.first);
+    if (!cameraOverride.empty()) {
+      const auto it = cameras.find(cameraOverride);
+      if (it == cameras.end()) throw std::runtime_error("Camera not found: " + cameraOverride);
+      cam = it->second;
+      s.activeCamera = cameraOverride;
+    }
+  }
   Settings &o = s.settings;
 
   // Material 0 is Blender's default surface.
@@ -701,7 +726,6 @@ Scene loadScene(const std::string &path, int frame, bool settingsOnly)
     ld.addObject(ob, mat4(1), 0);
   }
 
-  const Ref cam = sc.ptr("camera");
   if (!cam) {
     throw std::runtime_error("scene has no camera");
   }

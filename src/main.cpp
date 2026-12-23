@@ -43,6 +43,7 @@ static int usage()
          "  --no-compositor       skip the compositor\n"
          "  --keep-light          keep the light that Cycles loses to clamping and Russian roulette\n"
          "  --device gpu|cpu|all  default GPU, CPU, or all compatible GPUs\n"
+         "  --camera NAME         render through a scene camera object\n"
          "  --list-gpus           list compatible GPUs\n"
          "  --gpus 0,1            use specific GPUs for one frame together\n"
          "  --ser on|off|auto     shader execution reordering, by default used when it is faster for the scene\n"
@@ -54,7 +55,7 @@ static int usage()
 int main(int argc, char **argv)
 {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  std::string file, out = "render.png", linear, look;
+  std::string file, camera, out = "render.png", linear, look;
   int frame = INT_MIN, last = INT_MIN, step = 1, samples = 0, percentage = 0, minSamples = -1;
   float threshold = -1;
   bool comp = true, fileSamples = false, resume = false, temporal = false, cheapVolumes = false;
@@ -68,6 +69,7 @@ int main(int argc, char **argv)
       const int n = sscanf(next().c_str(), "%d-%d:%d", &frame, &last, &step);
       if (n < 1 || step < 1 || (n > 1 && last < frame)) return usage();
     }
+    else if (a == "--camera") camera = next();
     else if (a == "--ser") opt.reorder = [](const std::string &v) { return v == "off" ? 0 : v == "on" ? 1 : 2; }(next());
     else if (a == "--resume") resume = true;
     else if (a == "--temporal") temporal = true;
@@ -146,6 +148,7 @@ int main(int argc, char **argv)
     std::string error;
     FrameRequest rq;
     rq.file = file;
+    rq.camera = camera;
     rq.frame = frame;
     rq.compositor = comp;
     rq.edit = [&](Settings &s) {

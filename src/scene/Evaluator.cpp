@@ -236,6 +236,7 @@ Evaluator::Image Evaluator::render(int frame, const Settings &size, bool postpro
   w.put(int32_t(size.percentage));
   w.put(uint8_t(postprocess));
   w.put(uint8_t(animation));
+  w.str(size.cameraOverride);
   bool stopped = false;
   try {
     process_->send(w);

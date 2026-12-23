@@ -174,6 +174,7 @@ struct Camera {
 };
 
 struct Settings {
+  std::string cameraOverride;  // Empty follows the file, including timeline camera markers.
   static constexpr int defaultSamples = 1024;  // Used unless the user picks another number; files keep their own in `samples`.
   int width = 1920, height = 1080, percentage = 100;
   float pixelAspectX = 1, pixelAspectY = 1;
@@ -246,6 +247,8 @@ struct Scene {
   std::string outputPath, outputFormat = "png";  // Where the file asks animations to be saved, as an absolute path.
   Settings settings;
   Camera camera;
+  std::vector<std::string> cameraNames;
+  std::string activeCamera;
   std::vector<Mesh> meshes;
   std::vector<Object> objects;
   std::vector<Light> lights;
@@ -285,7 +288,7 @@ struct Scene {
 };
 
 // `settingsOnly` skips objects, materials and the camera.
-Scene loadScene(const std::string &path, int frame /* INT_MIN: frame stored in the file */, bool settingsOnly = false);
+Scene loadScene(const std::string &path, int frame /* INT_MIN: frame stored in the file */, bool settingsOnly = false, const std::string &cameraOverride = {});
 
 // Frame number shown by an image user, following BKE_image_user_frame_get. -1 when out of range.
 int imageUserFrame(const Ref &iuser, int sceneFrame);

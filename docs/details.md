@@ -48,35 +48,30 @@ theme. `extern/bui` holds the parts that are used; its only change is the versio
 BUI is licensed under GPL-3.0 and the evaluation is Blender code, so Brender as a whole falls under the GPL, version 3, when
 it is distributed.
 
-### Live preview and render passes
-
-Press F11 to start or stop **Live Preview**. It renders the current camera view, follows changes to the frame and render
-settings after a short pause, and checks the .blend file for saves. Save the scene in Blender for geometry and material
-changes to appear. Shader compilation can delay a restart. Press F12 to switch directly to a full render.
-
-Under **Preview & Passes**, the default draft uses 25% of the final width and height and at most 32 samples. The
-preview itself does not write an animation frame. Zoom, pan and display adjustments work in the preview.
-The sample and resolution settings for final renders stay unchanged.
+### Render passes
 
 The dropdown above a finished image lists **Final Image**, each rendered layer's Combined image before compositing,
-Debug Sample Count and the other passes requested by the scene. Check **Depth and Normal** to collect those two
+Debug Sample Count and the other passes requested by the scene. Under **Render Passes**, check **Depth and Normal** to collect those two
 passes even if they are disabled in the file. The viewer scales depth and sample counts for display, maps normals
-to RGB and colors IDs for inspection. Switching passes does not render again. Live Preview remembers the selected
-pass across edits. Save As always saves the final image at the rendered resolution, even while viewing a data pass.
+to RGB and colors IDs for inspection. Switching passes does not render again. Save As always saves the final image at the rendered resolution, even while viewing a data pass.
 For animations, the viewer retains passes from the last rendered frame only.
 
 ### Render queue
 
-1. Open a file and set the output path and format. Both queued stills and ranges use animation numbering.
-2. Choose **Add Frame** or **Add Range**. Each item keeps its file, frame selection, output pattern, device and settings.
-   Open another scene or change the settings to add another item. The file contents are read when the job runs.
-3. Pick an item in the list to inspect its path, move it up or down or remove it. Start Queue runs from the top.
-   Choose distinct output paths for variants. Existing images at the target paths are replaced.
-4. **Pause After Item** finishes the current item. Esc stops the render and keeps unfinished work. On an error,
-   the queue stops at the failed item. Start Queue continues from the first outstanding frame.
+1. Choose **Add .blend Files to Queue** on the start screen, or **Add .blend Files** in the Render Queue panel.
+   Select one or more files. Brender reads each file's saved start, end, step, sampling and output settings.
+2. Select a file in the list to see its next output path. Use **Up**, **Down** and **Remove** to edit the order.
+   A file can appear only once. Remove and re-add it to pick up changes to its saved settings.
+3. Choose the render device and click **Start Queue**. Brender renders each animation from start to finish
+   before moving to the next file. Changes to the open scene's frame controls do not affect queued files.
+4. **Pause After File** finishes the current animation. Esc stops immediately and keeps unfinished work.
+   Start Queue continues from the first outstanding frame. If a render fails, the file stays in the queue.
 
-The desktop stores pending jobs in %APPDATA%/Brender/queue.txt and updates the list as frames finish.
-Reopening Brender loads the list and waits for Start Queue. The queue is independent of Resume Animation.
+If several files share an output pattern, Brender gives later files separate subfolders named after the scene files.
+Existing images at the displayed destinations are replaced. Pending files and progress are kept in
+%APPDATA%/Brender/blend-queue.txt. Reopening Brender loads the list and waits for Start Queue.
+The old frame and range queue in queue.txt stays on disk separately. Resume Animation remains available for
+individual renders outside the queue.
 
 ### Multiple GPUs
 

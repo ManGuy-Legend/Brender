@@ -29,7 +29,6 @@ struct RenderRequest {
   bool compositor = true;
   bool matchLoss = true;
   bool multiGpu = false;
-  bool preview = false;
   bool extraPasses = false;
   bool cpu = false;             // Render on the processor.
   bool resume = false;          // Leave out frames that are saved already.

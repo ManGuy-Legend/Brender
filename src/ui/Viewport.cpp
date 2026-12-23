@@ -30,16 +30,15 @@ float Viewport::zoom() const
   float w, h;
   size(w, h);
   const float margin = 16 * BK_scale(), top = 26 * BK_scale();
-  return std::clamp(std::min((w - margin) / float(picture_->width), (h - margin - 2 * top) / float(picture_->height)), 0.02f, preview_ ? 8.0f : BK_scale());
+  return std::clamp(std::min((w - margin) / float(picture_->width), (h - margin - 2 * top) / float(picture_->height)), 0.02f, BK_scale());
 }
 
-void Viewport::setPicture(std::shared_ptr<const Picture> p, bool preview)
+void Viewport::setPicture(std::shared_ptr<const Picture> p)
 {
-  if (p == picture_ && preview_ == preview) {
+  if (p == picture_) {
     return;
   }
   const bool resized = !p || !picture_ || p->width != picture_->width || p->height != picture_->height;
-  preview_ = preview;
   picture_ = std::move(p);
   if (resized) {
     fit();

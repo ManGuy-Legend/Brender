@@ -340,7 +340,6 @@ void RenderJob::run(RenderRequest rq)
       opt.matchLoss = rq.matchLoss;
       opt.cpu = rq.cpu;
       opt.multiGpu = rq.multiGpu;
-      if (rq.preview) opt.previewInterval = 0.15;
       opt.cancel = &cancel_;
       opt.maxBatchSeconds = 0.25;
       opt.progress = [&](const RenderProgress &p) {
@@ -363,10 +362,7 @@ void RenderJob::run(RenderRequest rq)
       fr.frame = frame;
       fr.compositor = rq.compositor;
       fr.animation = count > 1;
-      fr.edit = [&](Settings &s) {
-        applyEdits(s, rq.original, rq.settings);
-        if (rq.preview) s.percentage = rq.settings.percentage;
-      };
+      fr.edit = [&](Settings &s) { applyEdits(s, rq.original, rq.settings); };
       std::vector<LayerPass> passes;
       if (last) {
         fr.loaded = [&](Scene &scene) {

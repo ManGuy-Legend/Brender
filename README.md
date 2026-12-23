@@ -73,19 +73,17 @@ on average. How this was measured is written down in [docs/details.md](docs/deta
 
 | Key | |
 | --- | --- |
-| <kbd>F11</kbd> | Toggle Live Preview for the current frame |
 | <kbd>F12</kbd> | Render the current frame |
 | <kbd>Ctrl</kbd> <kbd>F12</kbd> | Render the animation |
 | <kbd>Esc</kbd> | Cancel |
 | <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>S</kbd> | Save the image |
 
-**Live Preview** renders a smaller draft when you change the current frame, edit render settings or save the
-`.blend` in Blender. **Preview & Passes** controls the draft scale and sample limit. After a render, use the dropdown
-above the image to inspect individual passes. Save As saves the final image.
+**Render Queue** lets you select several .blend files at once from the start screen or the Render Properties panel.
+Click **Add .blend Files**, arrange the files in order and click **Start Queue**. Brender renders each animation from
+its saved start to end frame using its own frame step and output settings. [Queue details](docs/details.md#render-queue)
 
 Choose **Device → All GPUs** to split each frame across compatible Vulkan cards. Each card needs room for the scene
-and full-frame buffers. To render several files or ranges in order, set **Output**, then use **Render Queue → Add Frame**
-or **Add Range**. The queue keeps its settings across restarts. [Workflow details](docs/details.md#render-queue)
+and full-frame buffers. After rendering, use the dropdown above the image to inspect passes. Save As saves the final image.
 
 **Command line:**
 

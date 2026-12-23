@@ -1,6 +1,8 @@
 #include "SavedJob.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <stdexcept>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -142,6 +144,47 @@ std::optional<RenderRequest> loadJob(const std::string &folder, const std::strin
   return readRequest(in);
 }
 
+void queueBlendFile(RenderQueue &queue, const std::string &path)
+{
+  const fs::path file = fs::absolute(path).lexically_normal();
+  if (_wcsicmp(file.extension().c_str(), L".blend") != 0) throw std::runtime_error("Choose a .blend file");
+  for (const auto &job : queue) {
+    if (_wcsicmp(file.c_str(), fs::path(job.file).c_str()) == 0) throw std::runtime_error("Already queued");
+  }
+
+  RenderRequest r;
+  r.file = file.string();
+  const Scene scene = loadScene(r.file, INT_MIN, true);
+  r.original = r.settings = scene.settings;
+  r.first = scene.frameStart;
+  r.last = scene.frameEnd;
+  r.step = scene.frameStep;
+  if (r.last < r.first) throw std::runtime_error("Invalid frame range");
+  r.save = true;
+  r.format = scene.outputFormat;
+  fs::path output = scene.outputPath.empty() ? file.parent_path() / file.stem() / "####" : fs::path(scene.outputPath);
+  if (output.is_relative()) output = file.parent_path() / output;
+  output = output.lexically_normal();
+  if (!output.has_filename()) output /= "####";
+
+  // Two Blender files often share the default output directory. Keep the
+  // first path, and give further jobs with the same pattern their own folder.
+  auto clashes = [&](const fs::path &candidate) {
+    const fs::path sample = framePath(candidate.string(), r.format, 1048574);
+    return std::any_of(queue.begin(), queue.end(), [&](const RenderRequest &other) {
+      const fs::path existing = framePath(other.output, other.format, 1048574);
+      return _wcsicmp(sample.c_str(), existing.c_str()) == 0;
+    });
+  };
+  fs::path target = output;
+  for (int i = 1; clashes(target); ++i) {
+    const auto folder = file.stem().string() + (i == 1 ? "" : "-" + std::to_string(i));
+    target = output.parent_path() / folder / output.filename();
+  }
+  r.output = target.string();
+  queue.push_back(std::move(r));
+}
+
 bool saveQueue(const std::string &path, const RenderQueue &queue)
 {
   if (path.empty()) return false;
@@ -165,7 +208,7 @@ RenderQueue loadQueue(const std::string &path)
   std::ifstream in(path);
   RenderQueue queue;
   while (auto r = readRequest(in)) {
-    if (!r->file.empty() && !r->output.empty() && r->first >= -1048574 && r->first <= r->last &&
+    if (_wcsicmp(fs::path(r->file).extension().c_str(), L".blend") == 0 && !r->output.empty() && r->first >= -1048574 && r->first <= r->last &&
         r->last <= 1048574 && r->step <= 10000) queue.push_back(std::move(*r));
   }
   return queue;

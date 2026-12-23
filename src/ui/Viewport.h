@@ -13,7 +13,7 @@ class Viewport {
  public:
   Viewport();
   BKNode *node() const { return node_; }
-  void setPicture(std::shared_ptr<const Picture> p, bool preview);
+  void setPicture(std::shared_ptr<const Picture> p);
   void setInfo(const std::string &text, bool error);
   void fit();
   void setZoom(float zoom);  // Screen pixels per image pixel, about the center.
@@ -30,7 +30,7 @@ class Viewport {
   std::shared_ptr<const Picture> picture_;
   std::string info_;
   bool infoError_ = false;
-  bool fit_ = true, preview_ = false;
+  bool fit_ = true;
   float zoom_ = 1, panX_ = 0, panY_ = 0;  // Pan: from the center of the view to the center of the image.
   int dragging_ = 0;
   float dragX_ = 0, dragY_ = 0;

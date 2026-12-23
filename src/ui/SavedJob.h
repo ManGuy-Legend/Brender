@@ -14,8 +14,9 @@ void saveJob(const std::string &folder, const RenderRequest &request);
 std::optional<RenderRequest> loadJob(const std::string &folder, const std::string &file);
 void removeJob(const std::string &folder, const std::string &file);
 
-// Queue records stay in order, including multiple variants of the same scene.
+// One pending render per selected .blend. first advances after a successful write.
 using RenderQueue = std::deque<RenderRequest>;
+void queueBlendFile(RenderQueue &queue, const std::string &path);
 bool saveQueue(const std::string &path, const RenderQueue &queue);
 RenderQueue loadQueue(const std::string &path);
 

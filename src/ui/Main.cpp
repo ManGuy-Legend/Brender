@@ -76,16 +76,12 @@ class App {
   void updateLooks();
 
   // Actions.
-  void askOpen();
+  void askOpen(bool queue = false);
   void open(const std::string &path);
   void askSave();
   void askOutput();
   void render(bool animation);
-  void togglePreview();
-  void schedulePreview();
-  void tickPreview();
-  bool afterPreview(Action action);
-  void addQueue(bool range);
+  void addQueueFiles(const std::vector<std::string> &paths);
   void editQueue(int move);
   void updateQueue(bool persist);
   void runQueue();
@@ -135,16 +131,9 @@ class App {
   bool compositor_ = true, matchLoss_ = true;
   int device_ = 1;
   bool extraPasses_ = false;
-  BKNode *passNode_ = nullptr, *previewButton_ = nullptr;
+  BKNode *passNode_ = nullptr, *extraPassNode_ = nullptr, *deviceNode_ = nullptr, *queueAdd_ = nullptr;
   std::vector<std::string> displayedPasses_;
-  std::string previewPass_;
-  std::vector<BKNode *> previewInputs_, colorInputs_;
-  int previewSamples_ = 32, previewScale_ = 25;
-  bool live_ = false, previewJob_ = false, previewPending_ = false;
-  ULONGLONG previewDue_ = 0, nextFileCheck_ = 0;
-  fs::file_time_type previewWrite_{};
-  Action deferred_;
-  static constexpr UINT_PTR previewTimer = 0x4252;
+  std::vector<BKNode *> colorInputs_;
   RenderQueue queue_;
   std::string queueFile_;
   bool queueRunning_ = false, pauseQueue_ = false;
@@ -172,7 +161,7 @@ App::App(std::string shaderDir, std::string colorConfig)
   self_ = this;
   if (const char *dir = getenv("APPDATA")) {
     recentFile_ = fs::path(dir) / "Brender" / "recent-files.txt";
-    queueFile_ = (fs::path(dir) / "Brender" / "queue.txt").string();
+    queueFile_ = (fs::path(dir) / "Brender" / "blend-queue.txt").string();
     queue_ = loadQueue(queueFile_);
     jobFolder_ = (fs::path(dir) / "Brender" / "animations").string();
     settingsFile_ = fs::path(dir) / "Brender" / "settings.txt";
@@ -361,9 +350,7 @@ BKNode *App::buildMenus()
               item("Quit", "QUIT", "Ctrl Q", [this] { if (closing()) BK_window_close(window_); })});
   menuButton(bar, "Render",
              {item("Render Image", "RENDER_STILL", "F12", [this] { render(false); }), item("Render Animation", "RENDER_ANIMATION", "Ctrl F12", [this] { render(true); }),
-              item("Live Preview", "RENDER_STILL", "F11", [this] { togglePreview(); }), line,
-              item("Add Frame to Queue", nullptr, nullptr, [this] { addQueue(false); }),
-              item("Add Range to Queue", nullptr, nullptr, [this] { addQueue(true); }),
+              item("Add .blend Files to Queue...", "FILE_BLEND", nullptr, [this] { askOpen(true); }),
               item("Start / Pause Queue", nullptr, nullptr, [this] { runQueue(); }), line,
               item("Resume Animation", "PLAY", nullptr, [this] { resume(); }), line,
               item("Cancel Render", "CANCEL", "Esc", [this] { cancel(); })});
@@ -388,10 +375,11 @@ BKNode *App::buildStart()
   BK_set_str(title, "text", "Brender");
   BK_set_num(title, "font_scale", 1.8);
   BKNode *sub = make("label", box);
-  BK_set_str(sub, "text", "Open a .blend file to render it, or drop one on this window.");
+  BK_set_str(sub, "text", "Open a .blend file, drop it here or queue several files.");
   make("separator", box);
   BKNode *b = button(box, "Open .blend File...", "FILE_FOLDER", "Choose the file to render", [this] { askOpen(); });
   BK_set_num(b, "height", 1.5);
+  button(box, "Add .blend Files to Queue...", "RENDER_ANIMATION", "Select one or more Blender files", [this] { askOpen(true); });
   recentBox_ = make("column", box);
   rebuildRecent();
   return box;
@@ -442,18 +430,14 @@ void App::buildProperties(BKNode *column)
   resumeButton_ = button(column, "Resume Animation", "PLAY", "Go on with the animation that was stopped, with the settings it was started with.\nFrames that are saved already are kept", [this] { resume(); });
   BK_set_num(resumeButton_, "height", 1.4);
 
-  previewButton_ = button(column, "Live Preview", "RENDER_STILL", "Refresh a draft when settings, frame or the .blend file change (F11)", [this] { togglePreview(); });
-
   // As in Blender's render properties: the engine, and what it runs on.
   BKNode *engine = make("column", column);
   static int engineIndex = 0;  // The only one so far.
   needFile_.push_back(choice(engine, "Render Engine", &engineIndex, {"Sloples"}, "Engine to use for rendering"));
-  needFile_.push_back(choice(engine, "Device", &device_, {"CPU", "GPU", "All GPUs"}, "All GPUs splits every frame into horizontal bands. Each card must fit the scene"));
+  deviceNode_ = choice(engine, "Device", &device_, {"CPU", "GPU", "All GPUs"}, "Device for individual renders and the whole queue. Each GPU needs room for the scene");
 
-  BKNode *p = panel(column, "Render Queue", "RENDER_ANIMATION", queue_.empty());
-  BKNode *add = make("row", p);
-  needFile_.push_back(button(add, "Add Frame", nullptr, "Save the current frame using the Output path", [this] { addQueue(false); }));
-  needFile_.push_back(button(add, "Add Range", nullptr, "Queue the frame range with a copy of these settings", [this] { addQueue(true); }));
+  BKNode *p = panel(column, "Render Queue", "RENDER_ANIMATION");
+  queueAdd_ = button(p, "Add .blend Files...", "FILE_FOLDER", "Select one or more Blender files to render in order", [this] { askOpen(true); });
   queueList_ = make("dropdown", p);
   onChange_[queueList_] = [this] {
     queueIndex_ = int(BK_get_num(queueList_, "value"));
@@ -464,13 +448,11 @@ void App::buildProperties(BKNode *column)
   queueUp_ = button(queueEdit_, "Up", nullptr, "Move earlier", [this] { editQueue(-1); });
   queueDown_ = button(queueEdit_, "Down", nullptr, "Move later", [this] { editQueue(1); });
   button(queueEdit_, "Remove", "CANCEL", "Remove from queue. Keep any saved frames", [this] { editQueue(0); });
-  queueStart_ = button(p, "Start Queue", "PLAY", "Render in order. Pause after this item or press Esc to stop now", [this] { runQueue(); });
+  queueStart_ = button(p, "Start Queue", "PLAY", "Render in order. Pause after this file or press Esc to stop now", [this] { runQueue(); });
   updateQueue(false);
 
-  p = panel(column, "Preview & Passes", "RENDER_RESULT", true);
-  needFile_.push_back(number(p, "Preview %", &previewScale_, 1, 100, "Percentage of final resolution for live preview"));
-  needFile_.push_back(number(p, "Sample Limit", &previewSamples_, 1, 4096, "Maximum samples per pixel in live preview"));
-  needFile_.push_back(check(p, "Depth and Normal", &extraPasses_, "Also collect depth and normals if the file does not request them"));
+  p = panel(column, "Render Passes", "RENDER_RESULT", true);
+  extraPassNode_ = check(p, "Depth and Normal", &extraPasses_, "Also collect depth and normals if the file does not request them");
 
   p = panel(column, "Frame Range", "TIME");
   needFile_.push_back(number(p, "Current Frame", &frame_, -1048574, 1048574, "Frame for Render Image"));
@@ -545,7 +527,6 @@ void App::buildProperties(BKNode *column)
   BK_set_str(percent, "suffix", "%");
   needFile_.push_back(percent);
 
-  BKNode *formatNode;
   p = panel(column, "Output", "FILE_FOLDER");
   {
     BKNode *line = make("row");
@@ -567,7 +548,7 @@ void App::buildProperties(BKNode *column)
   {
     static const char *names[] = {"PNG", "JPEG", "OpenEXR", "TIFF"};
     static const char *extensions[] = {"png", "jpg", "exr", "tif"};
-    BKNode *f = formatNode = make("dropdown");
+    BKNode *f = make("dropdown");
     BK_set_strs(f, "items", names, 4);
     onChange_[f] = [this, f] { format_ = extensions[std::clamp(int(BK_get_num(f, "value")), 0, 3)]; };
     sync_.push_back([this, f] {
@@ -599,11 +580,6 @@ void App::buildProperties(BKNode *column)
   needFile_.push_back(number(p, "Filter Width", &s.filterWidth, 0.01, 10, 0.1, 2, "Pixel filter width"));
   needFile_.push_back(check(p, "Compositing", &compositor_, "Run the compositor of the file on the finished image"));
 
-  // Display-only edits, pass selection and queue navigation never invalidate a draft.
-  for (const auto &[node, action] : onChange_) {
-    if (node != queueList_ && node != outputNode_ && node != passNode_ && node != formatNode)
-      previewInputs_.push_back(node);
-  }
   p = panel(column, "Color Management", "COLOR", true);
   viewNode_ = make("dropdown");
   onChange_[viewNode_] = [this] {
@@ -682,7 +658,6 @@ void App::build()
     BK_set_str(passNode_, "description", "Inspect the final image or a pass of the last completed frame");
     onChange_[passNode_] = [this] {
       const int index = int(BK_get_num(passNode_, "value"));
-      if (live_ && size_t(index) < displayedPasses_.size()) previewPass_ = displayedPasses_[index];
       job_.selectPass(index);
       refresh();
     };
@@ -735,7 +710,6 @@ void App::build()
   bind("ctrl+o", [this] { askOpen(); });
   bind("shift+alt+s", [this] { askSave(); });
   bind("ctrl+q", [this] { if (closing()) BK_window_close(window_); });
-  bind("f11", [this] { togglePreview(); });
   bind("f12", [this] { render(false); });
   bind("ctrl+f12", [this] { render(true); });
   bind("escape", [this] { cancel(); });
@@ -755,8 +729,6 @@ void App::build()
       if (const auto it = map.find(node); it != map.end()) {
         const Action f = it->second;
         f();
-        if (kind == BK_EV_CHANGE && std::find(a.previewInputs_.begin(), a.previewInputs_.end(), node) != a.previewInputs_.end())
-          a.schedulePreview();
       }
     }
   };
@@ -768,7 +740,7 @@ void App::build()
     BK_set_str(zoomLabel_, "text", job_.state().picture ? b : "");
   };
   sync();
-  message("Open a .blend file to start");
+  message("Open a .blend file or select files in Render Queue");
 }
 
 // State to widgets ------------------------------------------------------------------------------
@@ -790,28 +762,17 @@ void App::message(const std::string &text, bool error)
 void App::refresh()
 {
   RenderState s = job_.state();
-  if (!s.running && deferred_) {
-    Action action = std::move(deferred_);
-    deferred_ = {};
-    action();
-    s = job_.state();
-  }
   if (queueRunning_) {
     checkQueue(s);
     s = job_.state();
   }
-  const bool ready = !file_.empty() && (!s.running || live_) && !queueRunning_;
-  enable(previewButton_, ready);
-  BK_set_str(previewButton_, "text", live_ ? "Stop Live Preview" : "Live Preview");
-  enable(queueStart_, !queue_.empty() && (!s.running || live_ || queueRunning_));
+  const bool idle = !s.running && !queueRunning_;
+  const bool ready = !file_.empty() && idle;
+  enable(deviceNode_, idle);
+  enable(extraPassNode_, idle);
+  enable(queueAdd_, idle);
+  enable(queueStart_, !queue_.empty() && (idle || queueRunning_));
   for (auto *control : colorInputs_) enable(control, !queueRunning_);
-  if (live_ && !s.running && !previewPass_.empty() && !s.selectedPass && s.passNames.size() > 1) {
-    const auto pass = std::find(s.passNames.begin() + 1, s.passNames.end(), previewPass_);
-    if (pass != s.passNames.end()) {
-      job_.selectPass(int(pass - s.passNames.begin()));
-      s = job_.state();
-    }
-  }
   if (displayedPasses_ != s.passNames) {
     displayedPasses_ = s.passNames;
     if (!displayedPasses_.empty()) setItems(passNode_, displayedPasses_, displayedPasses_.front());
@@ -838,10 +799,10 @@ void App::refresh()
     findResume();
   }
   BK_set_num(resumeButton_, "visible", canResume_ && !s.running);
-  BK_set_num(renderButton_, "visible", !s.running || live_);
-  BK_set_num(animationButton_, "visible", !s.running || live_);
-  BK_set_num(progress_, "visible", s.running && !live_);
-  BK_set_num(cancelButton_, "visible", s.running && !live_);
+  BK_set_num(renderButton_, "visible", !s.running);
+  BK_set_num(animationButton_, "visible", !s.running);
+  BK_set_num(progress_, "visible", s.running);
+  BK_set_num(cancelButton_, "visible", s.running);
   BK_set_num(start_, "visible", file_.empty());
   job_.setView(settings_);
 
@@ -852,7 +813,7 @@ void App::refresh()
     BK_set_str(statusRight_, "text", b);
   }
 
-  view_.setPicture(s.picture, previewJob_);
+  view_.setPicture(s.picture);
   std::string info;
   const float done = s.samples ? float(s.sample) / float(s.samples) : 0;
   if (s.running) {
@@ -901,7 +862,6 @@ void App::refresh()
   if (info.empty() && !file_.empty()) {
     info = "Press F12 or Render Image to render frame " + std::to_string(frame_);
   }
-  if (previewJob_) info = std::string(live_ ? "Live Preview  |  " : "Preview  |  ") + info;
   if (queueRunning_) info = "Queue (" + std::to_string(queue_.size()) + " left)  |  " + info;
   view_.setInfo(info, !s.error.empty());
 
@@ -965,7 +925,6 @@ void App::addRecent(const std::string &path)
 
 void App::open(const std::string &path)
 {
-  if (afterPreview([this, path] { open(path); })) return;
   if (queueRunning_ || job_.state().running) {
     message("Cancel the render before opening another file", true);
     return;
@@ -974,7 +933,6 @@ void App::open(const std::string &path)
     const std::string full = fs::absolute(path).string();
     const Scene s = loadScene(full, INT_MIN, true);
     job_.clearResult();
-    previewJob_ = false;
     file_ = full;
     original_ = settings_ = s.settings;
     settings_.samples = Settings::defaultSamples;
@@ -1001,16 +959,24 @@ void App::open(const std::string &path)
   }
 }
 
-void App::askOpen()
+void App::askOpen(bool queue)
 {
-  const std::string dir = !file_.empty() ? fs::path(file_).parent_path().string() : !recent_.empty() ? fs::path(recent_[0]).parent_path().string() : getenv("USERPROFILE") ? std::string(getenv("USERPROFILE")) : "C:\\";
+  if (queueRunning_ || job_.state().running) {
+    message("Wait for the render to finish or cancel it first", true);
+    return;
+  }
+  const std::string from = queue && !queue_.empty() ? queue_.back().file :
+                           !file_.empty() ? file_ : recent_.empty() ? "" : recent_.front();
+  const std::string dir = from.empty() ? (getenv("USERPROFILE") ? getenv("USERPROFILE") : "C:\\") : fs::path(from).parent_path().string();
   const char *filters[] = {"Blender Files\t*.blend", "All Files\t*"};
   char **paths = nullptr;
-  if (BK_file_dialog("Open Blender File", 0, dir.c_str(), nullptr, filters, 2, 0, &paths) > 0) {
-    const std::string path = paths[0];
-    BK_file_dialog_free(paths);
-    open(path);
-  }
+  const int count = BK_file_dialog(queue ? "Add .blend Files to Queue" : "Open Blender File", 0, dir.c_str(), nullptr,
+                                   filters, queue ? 1 : 2, queue, &paths);
+  if (count <= 0) return;
+  std::vector<std::string> files(paths, paths + count);
+  BK_file_dialog_free(paths);
+  if (queue) addQueueFiles(files);
+  else open(files.front());
 }
 
 void App::askSave()
@@ -1053,110 +1019,29 @@ void App::useFileSampling()
   settings_.adaptive = original_.adaptive;
   settings_.adaptiveThreshold = original_.adaptiveThreshold;
   settings_.adaptiveMinSamples = original_.adaptiveMinSamples;
-  schedulePreview();
   sync();
 }
 
-// Preview edits are coalesced on the window thread. The render thread owns
-// the evaluator throughout, including during cancellation and shader builds.
-void App::schedulePreview()
+void App::addQueueFiles(const std::vector<std::string> &paths)
 {
-  if (!live_) return;
-  previewDue_ = GetTickCount64() + 300;
-  previewPending_ = true;
-  if (job_.state().running) job_.cancel();
-}
-
-void App::togglePreview()
-{
-  if (live_) {
-    cancel();
-    return;
-  }
-  if (file_.empty() || job_.state().running || queueRunning_) return;
-  BK_focus_node(ctx_, nullptr);
-  live_ = true;
-  previewPass_.clear();
-  std::error_code ec;
-  previewWrite_ = fs::last_write_time(file_, ec);
-  if (window_ && !SetTimer(HWND(BK_window_handle(window_)), previewTimer, 100, nullptr)) {
-    live_ = false;
-    message("Could not start the preview timer", true);
-    return;
-  }
-  schedulePreview();
-  previewDue_ = 0;
-  tickPreview();
-}
-
-void App::tickPreview()
-{
-  if (!live_) return;
-  const auto now = GetTickCount64();
-  if (now >= nextFileCheck_) {
-    nextFileCheck_ = now + 750;
-    std::error_code ec;
-    auto stamp = fs::last_write_time(file_, ec);
-    if (!ec && stamp != previewWrite_) {
-      previewWrite_ = stamp;
-      schedulePreview();
+  if (queueRunning_ || job_.state().running) return;
+  const size_t before = queue_.size();
+  std::string problem;
+  for (const auto &path : paths) {
+    try {
+      queueBlendFile(queue_, path);
+    }
+    catch (const std::exception &e) {
+      if (problem.empty()) problem = fs::path(path).filename().string() + " - " + e.what();
     }
   }
-  if (!previewPending_ || now < previewDue_ || job_.state().running) return;
-  RenderRequest r = request();
-  r.first = r.last = frame_;
-  r.save = false;
-  r.preview = true;
-  r.settings.samples = std::min(previewSamples_, settings_.samples);
-  r.settings.percentage = std::max(1, settings_.percentage * previewScale_ / 100);
-  previewPending_ = false;
-  previewJob_ = true;
-  animation_ = false;
-  job_.start(r);
-  refresh();
-}
-
-bool App::afterPreview(Action action)
-{
-  if (!live_ && !previewJob_) return false;
-  live_ = previewPending_ = false;
-  if (window_) KillTimer(HWND(BK_window_handle(window_)), previewTimer);
-  if (!job_.state().running) return false;
-  deferred_ = std::move(action);
-  job_.cancel();
-  return true;
-}
-
-void App::addQueue(bool range)
-{
-  if (file_.empty() || queueRunning_ || (job_.state().running && !live_)) return;
-  BK_focus_node(ctx_, nullptr);
-  RenderRequest r = request();
-  if (!range) r.first = r.last = frame_;
-  if (r.output.empty() || r.last < r.first) {
-    message("Set an output path and a valid frame range first", true);
-    return;
-  }
-  // Refuse overlapping frame sets for the same output pattern, including
-  // a single still inside a range. Different steps can be interleaved.
-  for (const auto &q : queue_) {
-    int first = std::max(q.first, r.first), end = std::min(q.last, r.last);
-    if (end < first) continue;
-    auto path = [first](const RenderRequest &a) {
-      return fs::path(framePath(a.output, a.format, first)).lexically_normal().wstring();
-    };
-    if (_wcsicmp(path(q).c_str(), path(r).c_str()) != 0) continue;
-    for (int frame = first; frame <= end; ++frame) {
-      if ((frame - q.first) % q.step || (frame - r.first) % r.step) continue;
-      message("Another queued item writes frame " + std::to_string(frame) + " here. Change Output first", true);
-      return;
-    }
-  }
-  queueIndex_ = int(queue_.size());
-  queue_.push_back(std::move(r));
+  const size_t added = queue_.size() - before;
+  if (added) queueIndex_ = int(before);
   BK_set_num(BK_node_parent(BK_node_parent(queueList_)), "collapsed", 0);
-  message("Added to render queue");
-  updateQueue(true);
+  std::string status = "Queued " + std::to_string(added) + (added == 1 ? " file" : " files");
+  if (!problem.empty()) status += ", skipped " + std::to_string(paths.size() - added) + "  |  " + problem;
+  message(status, !problem.empty());
+  updateQueue(added != 0);
 }
 
 void App::editQueue(int move)
@@ -1176,8 +1061,7 @@ void App::updateQueue(bool persist)
   queueIndex_ = std::clamp(queueIndex_, 0, std::max(0, count - 1));
   std::vector<std::string> items;
   for (const auto &r : queue_) {
-    const auto range = std::to_string(r.first) + (r.first == r.last ? "" : "-" + std::to_string(r.last));
-    items.push_back(std::to_string(items.size() + 1) + ". " + fs::path(r.file).filename().string() + "  |  " + range);
+    items.push_back(std::to_string(items.size() + 1) + ". " + fs::path(r.file).filename().string());
   }
   if (!count) items.push_back("Queue empty");
   setItems(queueList_, items, items[queueIndex_]);
@@ -1189,15 +1073,16 @@ void App::updateQueue(bool persist)
   if (count) {
     const auto &r = queue_[queueIndex_];
     const auto path = framePath(r.output, r.format, r.first);
-    const auto detail = r.file + "\n" + path + "\n" + std::to_string(r.settings.samples) + " samples";
+    const auto detail = r.file + "\n" + path + "\n" + std::to_string((r.last - r.first) / r.step + 1) +
+                        " frames remaining, " + std::to_string(r.settings.samples) + " samples";
     BK_set_str(queuePath_, "text", path.c_str());
     BK_set_str(queuePath_, "description", detail.c_str());
     BK_set_str(queueList_, "description", detail.c_str());
   }
-  const auto text = queueRunning_ ? std::string(pauseQueue_ ? "Continue Queue" : "Pause After Item") :
+  const auto text = queueRunning_ ? std::string(pauseQueue_ ? "Continue Queue" : "Pause After File") :
                                   "Start Queue (" + std::to_string(count) + ")";
   BK_set_str(queueStart_, "text", text.c_str());
-  enable(queueStart_, count && (!job_.state().running || live_ || queueRunning_));
+  enable(queueStart_, count && (!job_.state().running || queueRunning_));
   if (persist && !saveQueue(queueFile_, queue_)) message("Could not save render queue to disk", true);
 }
 
@@ -1222,7 +1107,7 @@ void App::runQueue()
     updateQueue(false);
     return;
   }
-  if (queue_.empty() || afterPreview([this] { runQueue(); }) || job_.state().running) return;
+  if (queue_.empty() || job_.state().running) return;
   queueRunning_ = true;
   pauseQueue_ = false;
   startQueueItem();
@@ -1231,7 +1116,12 @@ void App::runQueue()
 
 void App::startQueueItem()
 {
-  const auto &r = queue_.front();
+  // Device and pass display are application choices. All scene settings
+  // come from the selected file, independent of the open scene.
+  RenderRequest r = queue_.front();
+  r.cpu = device_ == 0;
+  r.multiGpu = device_ == 2;
+  r.extraPasses = extraPasses_;
   queueIndex_ = queueSaved_ = 0;
   file_ = r.file;
   original_ = r.original;
@@ -1240,7 +1130,7 @@ void App::startQueueItem()
   const auto name = fs::path(file_).filename().string();
   BK_set_str(fileLabel_, "text", name.c_str());
   if (window_) BK_window_set_title(window_, (name + " - Brender").c_str());
-  previewJob_ = animation_ = false;
+  animation_ = false;
   job_.start(r);
   updateQueue(false);
 }
@@ -1267,8 +1157,7 @@ void App::checkQueue(const RenderState &s)
 
 void App::render(bool animation)
 {
-  if (queueRunning_ || afterPreview([this, animation] { render(animation); })) return;
-  if (job_.state().running) {
+  if (queueRunning_ || job_.state().running) {
     return;
   }
   if (file_.empty()) {
@@ -1284,7 +1173,6 @@ void App::render(bool animation)
     r.first = r.last = frame_;
     r.save = false;
   }
-  previewJob_ = false;
   animation_ = animation;
   job_.start(r);
   refresh();
@@ -1337,8 +1225,7 @@ void App::findResume()
 
 void App::resume()
 {
-  if (queueRunning_ || afterPreview([this] { resume(); })) return;
-  if (job_.state().running) {
+  if (queueRunning_ || job_.state().running) {
     return;
   }
   resumeKey_.clear();  // Files may have changed since.
@@ -1356,7 +1243,6 @@ void App::resume()
     r.started = 0;
     saveJob(jobFolder_, r);
   }
-  previewJob_ = false;
   r.resume = true;
   animation_ = true;
   job_.start(r);
@@ -1450,9 +1336,6 @@ void App::saveSettings()
 
 void App::cancel()
 {
-  deferred_ = {};
-  live_ = previewPending_ = false;
-  if (window_) KillTimer(HWND(BK_window_handle(window_)), previewTimer);
   if (queueRunning_) pauseQueue_ = true;
   if (job_.state().running) job_.cancel();
   refresh();
@@ -1462,8 +1345,6 @@ void App::cancel()
 bool App::closing()
 {
   pauseQueue_ = true;
-  live_ = false;
-  deferred_ = {};
   job_.cancel();
   if (!job_.wait(0.3)) {
     ShowWindow(HWND(BK_window_handle(window_)), SW_HIDE);
@@ -1477,10 +1358,6 @@ bool App::closing()
 
 LRESULT CALLBACK App::dropProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data)
 {
-  if (msg == WM_TIMER && wp == previewTimer) {
-    reinterpret_cast<App *>(data)->tickPreview();
-    return 0;
-  }
   if (msg == WM_DROPFILES) {
     char path[4096] = "";
     DragQueryFileA(HDROP(wp), 0, path, sizeof(path));

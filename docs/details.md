@@ -235,7 +235,7 @@ gets 3 to 4 % brighter than in Blender. Not covered: lamps lighting volumes, and
 
 - Objects: modifiers, geometry nodes, instances, particles, hair, curves, text, metaballs, volumes, point clouds, constraints,
   drivers, NLA, shape keys, baked simulations
-- Shading: all shader nodes except Script, displacement, thin film, volumes in the world and in meshes, light nodes,
+- Shading: every shader node but one (Script), and displacement, thin film, volumes in the world and in meshes, light nodes,
   light linking, images from sequences, movies and UDIM tiles, all color spaces of Blender's configuration
 - Rendering: motion blur, all panoramic lenses, stereo, several scenes and view layers, holdout, shadow catchers, fast global
   illumination, importance sampling of the environment, render passes with Cryptomatte, AOVs and light groups

@@ -21,6 +21,16 @@ in your scene has to change: open the file, press F12.
 > [!NOTE]
 > Brender is an independent project. It is not made or endorsed by the Blender Foundation.
 
+## Download
+
+| | |
+| --- | --- |
+| **[Setup file](https://github.com/ManGuy-Legend/Brender/releases/latest/download/Brender-Setup.exe)** | Installs Brender with a start menu entry. Needs no administrator rights. |
+| **[Portable zip](https://github.com/ManGuy-Legend/Brender/releases/latest/download/Brender-portable.zip)** | Unpack it anywhere and start `Brender.exe`. |
+
+The files are not signed, so Windows may show "Windows protected your PC". Click *More info*, then *Run anyway*. Checksums
+are on the [release page](https://github.com/ManGuy-Legend/Brender/releases/latest). The first render of a scene takes longer to start, because its shaders are compiled then.
+
 ## How fast is it?
 
 ![The same frame in Blender and in Brender](docs/images/comparison.jpg)
@@ -102,8 +112,8 @@ against Blender's commit `3af93cfbc6fa` (5.4 alpha).
    python eval\deploy.py
    ```
 
-4. Start `build\Brender.exe`. To make a setup file with [Inno Setup 6](https://jrsoftware.org/isinfo.php), run
-   `tools\package.ps1`.
+4. Start `build\Brender.exe`. To make the setup file and the portable zip, install
+   [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `tools\package.ps1`.
 
 ## Where things are
 

@@ -52,8 +52,12 @@ it is distributed.
 
     pwsh tools/package.ps1
 
-builds the application and packs it with everything it needs into `dist/Brender-Setup.exe`, with Inno Setup 6. The icon
-comes from `assets/brender.ico`, made by `tools/make_icon.py`. This file is installed as the read me.
+builds the application and packs it with everything it needs into `dist/Brender-Setup.exe`, with Inno Setup 6, and into
+`dist/Brender-portable.zip`. Both hold the same files. The icon comes from `assets/brender.ico`, made by
+`tools/make_icon.py`. This file is installed as the read me.
+
+The source code of a release is its tag in https://github.com/ManGuy-Legend/Brender, and Blender's commit `3af93cfbc6fa` from
+https://projects.blender.org/blender/blender for the scene evaluation.
 
 ## Command line
 

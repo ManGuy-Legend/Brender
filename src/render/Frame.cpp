@@ -102,7 +102,7 @@ Frame FrameRenderer::render(const FrameRequest &rq, const RenderOptions &options
   ev.open(rq.file);
   warn(ev.warnings());
   f.number = rq.frame == INT_MIN ? ev.currentFrame() : rq.frame;
-  f.settings = loadScene(ev.copyPath(), f.number, true).settings;
+  f.settings = loadScene(ev.copyPath(), f.number, true, {}, ev.sceneName()).settings;
   if (rq.edit) rq.edit(f.settings);
   f.settings.cameraOverride = rq.camera;
   Evaluator::Image image = ev.render(f.number, f.settings, rq.compositor, rq.animation, [&](Scene &s) {

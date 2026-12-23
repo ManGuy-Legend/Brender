@@ -19,6 +19,13 @@ jobs:
             intern/sky
             release/datafiles/colormanagement
           path: build/blender
+      # Ubuntu 24.04 has OCIO 2.1, compatible with Blender 4.2's AgX config.
+      - uses: actions/checkout@v4
+        with:
+          repository: blender/blender
+          ref: a51f293548adba0dda086f5771401e8d8ab66227
+          sparse-checkout: release/datafiles/colormanagement
+          path: build/color
       - run: bash linux/deps.sh
       - run: |
           cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -26,9 +33,17 @@ jobs:
           cmake --install build/linux --prefix "$PWD/build/Brender"
       - run: |
           cd build
-          Brender/Brender --screenshot test.png
+          scene=blender/release/datafiles/startup.blend
+          Brender/brender-cli "$scene" --list-cameras | grep -Fx Camera
+          Brender/Brender "$scene" --screenshot test.png
           file test.png | grep '1360 x 820'
-          Brender/brender-cli --list-gpus || test "$?" = 1
+          if Brender/brender-cli --list-gpus; then
+            Brender/brender-cli "$scene" --camera Camera --samples 1 --percentage 10 --no-denoise -o cube.png
+            file cube.png | grep 'PNG image'
+          else
+            test "$?" = 1
+            echo "No compatible GPU available on this runner"
+          fi
           tar czf Brender-linux-x86_64.tar.gz Brender
       - uses: actions/upload-artifact@v4
         with:

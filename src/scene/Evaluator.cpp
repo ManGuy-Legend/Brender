@@ -184,10 +184,12 @@ void Evaluator::open(const std::string &path)
     w.str(folder_);
     // Blender 5.3 files name one node tree for the compositor. The newer evaluation takes some of them for
     // files of its own kind, with a list of effects, and would drop it.
+    std::string currentScene;
     std::vector<std::pair<std::string, std::string>> trees;
     try {
       BlendFile f;
       f.open(full);
+      if (const Ref current = f.global().ptr("curscene")) currentScene = current.idName();
       for (const Ref &sc : f.ids("SC")) {
         if (const Ref tree = sc.has("compositor_effects") ? Ref() : sc.ptr("compositing_node_group")) {
           trees.emplace_back("SC" + sc.idName(), "NT" + tree.idName());
@@ -207,7 +209,9 @@ void Evaluator::open(const std::string &path)
     warnings_ = strings(r);
     file_ = std::make_shared<BlendFile>();
     file_->open(copy);
-    Ref sc = file_->global().ptr("curscene");
+    // The stripped evaluation copy can have a different current scene.
+    Ref sc = file_->idByName("SC", currentScene);
+    if (!sc) sc = file_->global().ptr("curscene");
     if (!sc && !file_->ids("SC").empty()) {
       sc = file_->ids("SC")[0];
     }

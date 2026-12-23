@@ -573,7 +573,9 @@ static void readSettings(Loader &ld, const Ref &sc)
   o.filterType = int(C("pixel_filter_type", 2));
   o.seed = int(C("seed", 0));
   o.denoise = C("use_denoising", 1) != 0;
+#ifdef _WIN32
   o.denoiser = C("denoiser", 4) == 2 ? 1 : 0;
+#endif
   o.denoisePasses = std::clamp(int(C("denoising_input_passes", 3)) - 1, 0, 2);
   o.denoisePrefilter = std::clamp(int(C("denoising_prefilter", 3)) - 1, 0, 2);
   o.denoiseQuality = std::clamp(int(C("denoising_quality", 1)) - 1, 0, 2);
@@ -642,13 +644,13 @@ static void readCamera(Loader &ld, const Ref &ca, const mat4 &matrix)
   }
 }
 
-Scene loadScene(const std::string &path, int frame, bool settingsOnly, const std::string &cameraOverride)
+Scene loadScene(const std::string &path, int frame, bool settingsOnly, const std::string &cameraOverride, const std::string &sceneName)
 {
   Scene s;
   s.file = std::make_shared<BlendFile>();
   s.file->open(path);
   BlendFile &f = *s.file;
-  Ref sc = f.global().ptr("curscene");
+  Ref sc = sceneName.empty() ? f.global().ptr("curscene") : f.idByName("SC", sceneName);
   if (!sc && !f.ids("SC").empty()) {
     sc = f.ids("SC")[0];
   }
@@ -660,7 +662,7 @@ Scene loadScene(const std::string &path, int frame, bool settingsOnly, const std
   readSettings(ld, sc);
   Ref cam = sc.ptr("camera");
   if (cam) s.activeCamera = cam.idName();
-  if (settingsOnly || !cameraOverride.empty()) {
+  if ((settingsOnly && sceneName.empty()) || !cameraOverride.empty()) {
     // Traverse the scene's collections, including cameras excluded from a view layer.
     std::set<uint64_t> visited;
     std::vector<Ref> pending{sc.ptr("master_collection")};

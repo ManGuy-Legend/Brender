@@ -1,9 +1,6 @@
 // brender-cli: path traces one frame of a .blend file.
 #ifdef _WIN32
 #include <windows.h>
-#else
-#include <cstdlib>
-#include "version.h"
 #endif
 
 #include <charconv>
@@ -34,7 +31,9 @@ static int usage()
          "  --denoise, --no-denoise  denoise with Open Image Denoise (default: from the file)\n"
          "  --denoise-options \"passes prefilter quality gpu\"  as numbers: 0 none, 1 albedo, 2 albedo and normal;\n"
          "                        0 none, 1 fast, 2 accurate; 0 high, 1 balanced, 2 fast; 0 CPU, 1 GPU (default: \"2 2 0 1\" or from the file)\n"
+#ifdef _WIN32
          "  --denoiser oidn|optix  the default comes from the file\n"
+#endif
          "  --temporal            denoise animations with the help of the frames before\n"
          "  --cheaper-volumes     approximate volumes in shadows and indirect light\n"
          "  --passes <prefix>     save what the denoiser gets: <prefix>_albedo.exr, _normal.exr and with --temporal _motion.exr\n"
@@ -42,7 +41,12 @@ static int usage()
          "  --look \"px py pz tx ty tz\"  look from one point at another instead of using the scene camera\n"
          "  --no-compositor       skip the compositor\n"
          "  --keep-light          keep the light that Cycles loses to clamping and Russian roulette\n"
+#ifdef _WIN32
          "  --device gpu|cpu|all  default GPU, CPU, or all compatible GPUs\n"
+#else
+         "  --device gpu|all      default GPU or all compatible GPUs\n"
+#endif
+         "  --list-cameras        list camera objects in the current scene\n"
          "  --camera NAME         render through a scene camera object\n"
          "  --list-gpus           list compatible GPUs\n"
          "  --gpus 0,1            use specific GPUs for one frame together\n"
@@ -58,7 +62,7 @@ int main(int argc, char **argv)
   std::string file, camera, out = "render.png", linear, look;
   int frame = INT_MIN, last = INT_MIN, step = 1, samples = 0, percentage = 0, minSamples = -1;
   float threshold = -1;
-  bool comp = true, fileSamples = false, resume = false, temporal = false, cheapVolumes = false;
+  bool listCameras = false, comp = true, fileSamples = false, resume = false, temporal = false, cheapVolumes = false;
   int denoiser = -1, denoise = -1;
   std::string denoiseOptions, passes;
   RenderOptions opt;
@@ -69,7 +73,11 @@ int main(int argc, char **argv)
       const int n = sscanf(next().c_str(), "%d-%d:%d", &frame, &last, &step);
       if (n < 1 || step < 1 || (n > 1 && last < frame)) return usage();
     }
-    else if (a == "--camera") camera = next();
+    else if (a == "--list-cameras") listCameras = true;
+    else if (a == "--camera") {
+      camera = next();
+      if (camera.empty()) return usage();
+    }
     else if (a == "--ser") opt.reorder = [](const std::string &v) { return v == "off" ? 0 : v == "on" ? 1 : 2; }(next());
     else if (a == "--resume") resume = true;
     else if (a == "--temporal") temporal = true;
@@ -144,6 +152,11 @@ int main(int argc, char **argv)
   opt.colorConfig = (dir / "colormanagement" / "config.ocio").string();
   opt.shaderDir = std::filesystem::exists(dir / "shaders") ? (dir / "shaders").string() : SHADER_DIR;
   try {
+    if (listCameras) {
+      const Scene scene = loadScene(file, INT_MIN, true);
+      for (const auto &name : scene.cameraNames) puts(name.c_str());
+      return 0;
+    }
     const auto t0 = std::chrono::steady_clock::now();
     std::string error;
     FrameRequest rq;

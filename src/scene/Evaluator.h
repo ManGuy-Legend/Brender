@@ -30,6 +30,7 @@ class Evaluator {
   // Runs Blender's render pipeline for a frame. `layer` is called for every scene and view layer it needs.
   Image render(int frame, const Settings &size, bool postprocess, bool animation, const RenderLayer &layer);
   const std::vector<std::string> &warnings() const { return warnings_; }
+  std::string sceneName() const { return scene_.substr(2); }
   int currentFrame() const { return frame_; }
   std::string copyPath() const { return folder_ + "scene.blend"; }  // What the evaluation wrote for buildScene().
 

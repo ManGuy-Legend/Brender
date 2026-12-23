@@ -288,7 +288,8 @@ struct Scene {
 };
 
 // `settingsOnly` skips objects, materials and the camera.
-Scene loadScene(const std::string &path, int frame /* INT_MIN: frame stored in the file */, bool settingsOnly = false, const std::string &cameraOverride = {});
+Scene loadScene(const std::string &path, int frame /* INT_MIN: frame stored in the file */, bool settingsOnly = false, const std::string &cameraOverride = {},
+                const std::string &sceneName = {});
 
 // Frame number shown by an image user, following BKE_image_user_frame_get. -1 when out of range.
 int imageUserFrame(const Ref &iuser, int sceneFrame);

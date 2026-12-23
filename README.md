@@ -38,8 +38,9 @@ on average. How this was measured is written down in [docs/details.md](docs/deta
 
 - **Reads scenes with Blender's own code.** Modifiers, geometry nodes, simulations, drivers, hair, particles and the
   compositor behave as they do in Blender, because a trimmed-down Blender evaluates them in the background.
-- **Renders what Cycles renders.** All shader nodes except Script, volumes, subsurface scattering, motion blur, depth of
-  field, panoramas, light linking, shadow catchers, render passes, Cryptomatte and light groups.
+- **Renders what Cycles renders.** Volumes, subsurface scattering, motion blur, depth of field, panoramas, light linking,
+  shadow catchers, render passes, Cryptomatte and light groups all work, and so does every shader node but one: Script,
+  which needs OSL.
 - **Picks the fastest way for every frame.** It times plain compute, ray generation shaders and shader execution reordering
   on the first samples, then goes on with the winner. Water in the test scene renders 2 to 3 times faster because of it.
 - **Denoises** with Open Image Denoise or OptiX. Temporal denoising also uses the frames before, against flicker in

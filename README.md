@@ -7,7 +7,7 @@
 **Opens your `.blend` file and path traces it on the graphics card. Same picture as Cycles, in a fraction of the time.**
 
 ![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
-![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
+![Platform: Windows and Linux](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%7C%20Linux%20experimental-0078d4)
 ![Vulkan and Slang](https://img.shields.io/badge/Vulkan-Slang-ac162c)
 
 ![The desktop application after rendering a scene with water](docs/images/window.jpg)
@@ -21,17 +21,21 @@ in your scene has to change: open the file, press F12.
 > [!NOTE]
 > Brender is an independent project. It is not made or endorsed by the Blender Foundation.
 
+Under **Render Properties > Cameras**, click a camera to use it for stills and animations without editing the scene file.
+The CLI supports `--list-cameras` and `--camera "Camera Name"`.
+
 ## Download
 
 | | |
 | --- | --- |
 | **[Setup file](https://github.com/ManGuy-Legend/Brender/releases/latest/download/Brender-Setup.exe)** | Installs Brender with a start menu entry. Needs no administrator rights. |
 | **[Portable zip](https://github.com/ManGuy-Legend/Brender/releases/latest/download/Brender-portable.zip)** | Unpack it anywhere and start `Brender.exe`. |
+| **[Linux x86-64 (experimental)](https://github.com/ManGuy-Legend/Brender/releases/latest/download/Brender-linux-x86_64.tar.gz)** | Ubuntu 24.04 with a Vulkan ray-tracing GPU. See [installation and limitations](linux/README.md). |
 
-The files are not signed, so Windows may show "Windows protected your PC". Click *More info*, then *Run anyway*. Checksums
+The Windows executables are not signed, so Windows may show "Windows protected your PC". Click *More info*, then *Run anyway*. Checksums
 are on the [release page](https://github.com/ManGuy-Legend/Brender/releases/latest). The first render of a scene takes longer to start, because its shaders are compiled then.
 
-Brender tells you when there is a new version. A click downloads it, another one installs it and opens Brender again with
+On Windows, Brender tells you when there is a new version. A click downloads it, another one installs it and opens Brender again with
 your file. The portable version opens the download page instead. For this, it asks GitHub for the newest version when it
 starts; switch that off under *Program* at the bottom of the settings. Version 1.0.0 cannot do this yet and has to be
 updated by hand once.

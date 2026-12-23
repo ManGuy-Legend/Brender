@@ -64,7 +64,6 @@ template<typename F> static void fields(RenderRequest &r, const F &f)
   f("matchLoss", r.matchLoss);
   f("cpu", r.cpu);
   f("multiGpu", r.multiGpu);
-  f("extraPasses", r.extraPasses);
   f("started", r.started);
   fields(r.original, "original.", f);
   fields(r.settings, "settings.", f);

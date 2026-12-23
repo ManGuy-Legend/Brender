@@ -365,8 +365,8 @@ void RenderJob::run(RenderRequest rq)
       fr.edit = [&](Settings &s) { applyEdits(s, rq.original, rq.settings); };
       std::vector<LayerPass> passes;
       if (last) {
-        fr.loaded = [&](Scene &scene) {
-          if (rq.extraPasses) scene.passes |= (1 << 1) | (1 << 8);  // Depth and Normal.
+        fr.loaded = [](Scene &scene) {
+          scene.passes |= (1 << 1) | (1 << 8);  // Always include Depth and Normal in the viewer.
           scene.extraPasses |= stream::SAMPLE_COUNT;
           if (scene.settings.denoise) scene.extraPasses |= stream::NOISY;
         };

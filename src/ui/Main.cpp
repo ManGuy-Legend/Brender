@@ -130,8 +130,7 @@ class App {
   std::string output_, format_ = "png";
   bool compositor_ = true, matchLoss_ = true;
   int device_ = 1;
-  bool extraPasses_ = false;
-  BKNode *passNode_ = nullptr, *extraPassNode_ = nullptr, *deviceNode_ = nullptr, *queueAdd_ = nullptr;
+  BKNode *passNode_ = nullptr, *deviceNode_ = nullptr, *queueAdd_ = nullptr;
   std::vector<std::string> displayedPasses_;
   std::vector<BKNode *> colorInputs_;
   RenderQueue queue_;
@@ -451,9 +450,6 @@ void App::buildProperties(BKNode *column)
   queueStart_ = button(p, "Start Queue", "PLAY", "Render in order. Pause after this file or press Esc to stop now", [this] { runQueue(); });
   updateQueue(false);
 
-  p = panel(column, "Render Passes", "RENDER_RESULT", true);
-  extraPassNode_ = check(p, "Depth and Normal", &extraPasses_, "Also collect depth and normals if the file does not request them");
-
   p = panel(column, "Frame Range", "TIME");
   needFile_.push_back(number(p, "Current Frame", &frame_, -1048574, 1048574, "Frame for Render Image"));
   needFile_.push_back(number(p, "Frame Start", &first_, 0, 1048574, "First frame of the animation"));
@@ -769,7 +765,6 @@ void App::refresh()
   const bool idle = !s.running && !queueRunning_;
   const bool ready = !file_.empty() && idle;
   enable(deviceNode_, idle);
-  enable(extraPassNode_, idle);
   enable(queueAdd_, idle);
   enable(queueStart_, !queue_.empty() && (idle || queueRunning_));
   for (auto *control : colorInputs_) enable(control, !queueRunning_);
@@ -1097,7 +1092,6 @@ void App::showRequest(const RenderRequest &r)
   compositor_ = r.compositor;
   matchLoss_ = r.matchLoss;
   device_ = r.cpu ? 0 : r.multiGpu ? 2 : 1;
-  extraPasses_ = r.extraPasses;
 }
 
 void App::runQueue()
@@ -1116,12 +1110,10 @@ void App::runQueue()
 
 void App::startQueueItem()
 {
-  // Device and pass display are application choices. All scene settings
-  // come from the selected file, independent of the open scene.
+  // Use the selected device for every file in the queue.
   RenderRequest r = queue_.front();
   r.cpu = device_ == 0;
   r.multiGpu = device_ == 2;
-  r.extraPasses = extraPasses_;
   queueIndex_ = queueSaved_ = 0;
   file_ = r.file;
   original_ = r.original;
@@ -1195,7 +1187,6 @@ RenderRequest App::request() const
   r.matchLoss = matchLoss_;
   r.cpu = device_ == 0;
   r.multiGpu = device_ == 2;
-  r.extraPasses = extraPasses_;
   r.started = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
   return r;
 }

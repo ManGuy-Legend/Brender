@@ -50,10 +50,10 @@ it is distributed.
 
 ### Render passes
 
-The dropdown above a finished image lists **Final Image**, each rendered layer's Combined image before compositing,
-Debug Sample Count and the other passes requested by the scene. Under **Render Passes**, check **Depth and Normal** to collect those two
-passes even if they are disabled in the file. The viewer scales depth and sample counts for display, maps normals
-to RGB and colors IDs for inspection. Switching passes does not render again. Save As always saves the final image at the rendered resolution, even while viewing a data pass.
+The dropdown above a finished image lists **Final Image** and each rendered layer's Combined image before compositing.
+The viewer always includes **Depth**, **Normal** and **Debug Sample Count** alongside the passes enabled in the file.
+It scales depth and sample counts for display, maps normals to RGB and colors IDs for inspection.
+Switching passes does not render again. Save As always saves the final image at the rendered resolution, even while viewing a data pass.
 For animations, the viewer retains passes from the last rendered frame only.
 
 ### Render queue

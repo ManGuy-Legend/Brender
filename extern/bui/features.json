@@ -1,0 +1,34 @@
+{
+  "about": "The optional parts of BUI: one table read by CMake (features.cmake: an option each), cargo (blenderui-sys/build.rs maps cargo features to those options and checks Cargo.toml lists them all) and `bui build` (bindings/node/features.js: which runtime an app needs). A part that is off costs no binary size; its API stays (it reports the part missing). One feature per line: build.rs reads it line by line.",
+  "features": [
+    {"name": "png", "option": "BUI_IMAGE_PNG", "default": true, "group": "images", "ext": ["png"], "doc": "PNG images (Wuffs)"},
+    {"name": "gif", "option": "BUI_IMAGE_GIF", "default": true, "group": "images", "ext": ["gif"], "doc": "GIF images and animations (Wuffs)"},
+    {"name": "bmp", "option": "BUI_IMAGE_BMP", "default": true, "group": "images", "ext": ["bmp"], "doc": "BMP images (Wuffs)"},
+    {"name": "tga", "option": "BUI_IMAGE_TGA", "default": true, "group": "images", "ext": ["tga"], "doc": "TGA images (Wuffs)"},
+    {"name": "qoi", "option": "BUI_IMAGE_QOI", "default": true, "group": "images", "ext": ["qoi"], "doc": "QOI images (Wuffs)"},
+    {"name": "jpeg", "option": "BUI_IMAGE_JPEG", "default": true, "group": "images", "ext": ["jpg", "jpeg", "jfif"], "doc": "JPEG images (libjpeg-turbo)"},
+    {"name": "webp", "option": "BUI_IMAGE_WEBP", "default": true, "group": "images", "ext": ["webp"], "doc": "WebP images and animations (libwebp)"},
+    {"name": "hdr", "option": "BUI_IMAGE_HDR", "default": true, "group": "images", "ext": ["hdr"], "doc": "Radiance HDR images"},
+    {"name": "pnm", "option": "BUI_IMAGE_PNM", "default": true, "group": "images", "ext": ["pnm", "ppm", "pgm"], "doc": "PNM (PGM, PPM) images"},
+    {"name": "tiff", "option": "BUI_IMAGE_TIFF", "default": true, "group": "images", "ext": ["tif", "tiff"], "doc": "TIFF images (libtiff, with zlib's inflate; JPEG-in-TIFF through libjpeg-turbo)"},
+    {"name": "exr", "option": "BUI_IMAGE_EXR", "default": false, "cargo_default": false, "group": "images", "ext": ["exr"], "doc": "OpenEXR images (OpenEXRCore and libdeflate), shown like Blender's Standard view transform"},
+    {"name": "avif", "option": "BUI_IMAGE_AVIF", "default": false, "cargo_default": false, "group": "images", "ext": ["avif"], "doc": "AVIF images and animations (libavif and dav1d)"},
+    {"name": "jxl", "option": "BUI_IMAGE_JXL", "default": false, "cargo_default": false, "group": "images", "ext": ["jxl"], "doc": "JPEG XL images and animations (libjxl, with Highway and Brotli; C++)"},
+    {"name": "heic", "option": "BUI_IMAGE_HEIC", "default": true, "group": "images", "ext": ["heic", "heif"], "doc": "HEIC/HEIF images through the OS decoder, loaded at run time (WIC with the HEIF extensions, ImageIO, libheif): nothing vendored"},
+    {"name": "svg", "option": "BUI_IMAGE_SVG", "default": true, "group": "images", "ext": ["svg"], "doc": "SVG images (nanosvg, which the icons use anyway: no extra code)"},
+    {"name": "video", "option": "BUI_VIDEO", "default": true, "group": "video", "ext": ["mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "ogv"], "tags": ["video"], "doc": "<video> through the OS decoders (Media Foundation, AVFoundation, GStreamer), loaded at run time"},
+    {"name": "gpu", "option": "BUI_GPU", "default": true, "group": "rendering", "doc": "GPU renderers: Direct3D 11 (Windows), OpenGL 3.3 (Linux); without it, the software raster only"},
+    {"name": "freetype", "option": "BUI_TEXT_FREETYPE", "default": true, "group": "rendering", "always": true, "doc": "Text through the vendored FreeType like Blender's BLF (else stb_truetype); every bui build runtime has it, so text looks the same"},
+    {"name": "anim", "option": "BUI_ANIM", "default": true, "group": "ui", "markers": ["animate", "timeline", "fromTo", "quickTo", "stagger", "whileHover", "whileTap", "whileInView", "useSpring", "useMotionValue"], "doc": "Animation: GSAP-style and Motion-style tweens, timelines, springs and every easing (kit/intern/anim)"},
+    {"name": "shell", "option": "BUI_SHELL", "default": true, "group": "ui", "markers": [".createTray", ".notify", ".setProgressBar", ".addRecentDocument"], "doc": "The desktop shell: tray icons and their menus, notifications, taskbar progress, recent files (kit/intern/shell; the system's libraries loaded at run time)"},
+    {"name": "filebrowser", "option": "BUI_FILEBROWSER", "default": true, "group": "ui", "tags": ["filebrowser"], "markers": ["fileDialog", "file_dialog", "filebrowser"], "doc": "Blender's File Browser (the filebrowser node and BK_file_dialog)"},
+    {"name": "imgui", "option": "BUI_BUILD_IMGUI", "default": true, "cargo_default": false, "group": "ui", "doc": "Dear ImGui on BUI (C++; the blenderui-imgui crate and Python's blenderui.imgui turn it on)"},
+    {"name": "a11y", "option": "BUI_A11Y", "default": false, "cargo_default": true, "group": "ui", "doc": "Screen readers: each window's accessibility tree, served to UI Automation (Windows) through AccessKit (the platform/a11y/ crate; C builds run cargo for it)"},
+    {"name": "lua", "option": "BUI_BUILD_LUA_BINDINGS", "default": false, "group": "ui", "doc": "Lua 5.4 host (bui-lua executable and bui.so/bui.dll loadable module)"}
+  ],
+  "runtimes": [
+    {"name": "base", "features": ["svg", "freetype", "anim"], "doc": "UI and text, SVG images"},
+    {"name": "media", "features": ["svg", "freetype", "anim", "png", "gif", "bmp", "tga", "qoi", "jpeg", "webp", "hdr", "pnm", "video", "tiff", "exr", "avif", "jxl", "heic"], "doc": "base + every image format + video"},
+    {"name": "full", "features": ["svg", "freetype", "anim", "png", "gif", "bmp", "tga", "qoi", "jpeg", "webp", "hdr", "pnm", "video", "gpu", "filebrowser", "shell", "tiff", "exr", "avif", "jxl", "heic"], "doc": "everything a JavaScript app can use"}
+  ]
+}

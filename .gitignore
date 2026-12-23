@@ -1,0 +1,12 @@
+# Builds
+/build/
+/build_blender/
+/dist/
+/eval/build.log
+__pycache__/
+
+# Rendered images and other output
+/out/
+
+# Where the libraries are on this computer
+/paths.cmd

@@ -99,7 +99,7 @@ target_link_libraries(brender-cli PRIVATE render)
 # Desktop application.
 file(GLOB UI_SRC CONFIGURE_DEPENDS src/ui/*.cpp)
 add_executable(Brender WIN32 ${UI_SRC} src/brender.rc src/utf8.manifest)
-target_link_libraries(Brender PRIVATE render bui::kit comctl32 shell32 dwmapi)
+target_link_libraries(Brender PRIVATE render bui::kit comctl32 shell32 dwmapi winhttp bcrypt)
 
 # Rendering on the processor. A library of its own because Clang makes it large; it is loaded when needed.
 set(LLVM_ROOT_DIR ${BL}/llvm)

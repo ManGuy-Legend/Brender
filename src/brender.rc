@@ -1,10 +1,11 @@
 #include <winver.h>
+#include "version.h"
 
 1 ICON "../assets/brender.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION BRENDER_VERSION_NUMBERS
+PRODUCTVERSION BRENDER_VERSION_NUMBERS
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -14,8 +15,8 @@ BEGIN
     BEGIN
       VALUE "ProductName", "Brender"
       VALUE "FileDescription", "Brender"
-      VALUE "FileVersion", "1.0.0"
-      VALUE "ProductVersion", "1.0.0"
+      VALUE "FileVersion", BRENDER_VERSION_TEXT
+      VALUE "ProductVersion", BRENDER_VERSION_TEXT
     END
   END
   BLOCK "VarFileInfo"

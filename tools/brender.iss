@@ -21,6 +21,8 @@ MinVersion=10.0.18362
 SetupIconFile=..\assets\brender.ico
 UninstallDisplayIcon={app}\Brender.exe
 UninstallDisplayName=Brender
+; Windows keeps showing the icon of the version before otherwise.
+ChangesAssociations=yes
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
@@ -51,3 +53,18 @@ Name: "{autodesktop}\Brender"; Filename: "{app}\Brender.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Brender.exe"; Description: "{cm:LaunchProgram,Brender}"; Flags: nowait postinstall skipifsilent
+; After an update that was started in the program, see src/ui/Updater.cpp.
+Filename: "{app}\Brender.exe"; Parameters: "{code:Reopen}"; Flags: nowait runasoriginaluser; Check: IsUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:update|0}') = '1');
+end;
+
+function Reopen(Param: String): String;
+begin
+  Result := ExpandConstant('{param:reopen|}');
+  if Result <> '' then
+    Result := '"' + Result + '"';
+end;

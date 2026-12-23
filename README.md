@@ -31,6 +31,11 @@ in your scene has to change: open the file, press F12.
 The files are not signed, so Windows may show "Windows protected your PC". Click *More info*, then *Run anyway*. Checksums
 are on the [release page](https://github.com/ManGuy-Legend/Brender/releases/latest). The first render of a scene takes longer to start, because its shaders are compiled then.
 
+Brender tells you when there is a new version. A click downloads it, another one installs it and opens Brender again with
+your file. The portable version opens the download page instead. For this, it asks GitHub for the newest version when it
+starts; switch that off under *Program* at the bottom of the settings. Version 1.0.0 cannot do this yet and has to be
+updated by hand once.
+
 ## How fast is it?
 
 ![The same frame in Blender and in Brender](docs/images/comparison.jpg)
@@ -56,6 +61,7 @@ on average. How this was measured is written down in [docs/details.md](docs/deta
 - **Denoises** with Open Image Denoise or OptiX. Temporal denoising also uses the frames before, against flicker in
   animations.
 - **Resumes animations** after a cancel, a crash or a restart, with the settings they were started with.
+- **Updates itself** when you want it to. Updates are signed, and anything without the right signature is refused.
 - **Runs on the processor too**, with the same shaders and the same result. The graphics card is much faster.
 
 ![Materials, textured and glass objects, hair and points](docs/images/gallery.jpg)

@@ -59,6 +59,31 @@ builds the application and packs it with everything it needs into `dist/Brender-
 The source code of a release is its tag in https://github.com/ManGuy-Legend/Brender, and Blender's commit `3af93cfbc6fa` from
 https://projects.blender.org/blender/blender for the scene evaluation.
 
+## Updates
+
+The desktop application reads `update.txt` from the newest release on GitHub when it starts, unless *Check for Updates at
+Start* is off, and when *Help > Check for Updates* is picked. GitHub sees the address of the computer and the version of
+Brender, nothing else is sent. The command line renderer never connects to anything.
+
+`update.txt` names the version, the size and the SHA-256 checksum of the setup file, and starts with a signature of all
+that (ECDSA with P-256). The program holds the public key (`src/ui/Updater.cpp`), the private one is only on the computer
+that releases are made on. So a changed file is refused, no matter if it was changed on the way or on GitHub:
+
+- `update.txt` counts only with a valid signature and only for a higher version than the one that runs.
+- The setup file is compared with the signed checksum after the download, and again right before it starts. It is locked
+  against changes in between.
+
+Nothing is downloaded without a click, and not while something renders. The setup file waits for the program to end,
+replaces it and starts it again. It does not start while other windows or renders of the same installation run.
+
+A release is made with
+
+    pwsh tools/release.ps1 -NotesFile notes.md -Short 'What is new', 'in a few lines'
+
+after raising the version in `src/version.h` and pushing. The script builds and signs everything, uploads it to a draft,
+compares the checksums and only then publishes it. It needs the private key in `%USERPROFILE%\.brender\update-key.pem`.
+Without that key no installed copy accepts an update anymore, so it needs a safe copy somewhere else.
+
 ## Command line
 
     ./build/brender-cli.exe scene.blend -f 40 -o render.png
@@ -96,7 +121,7 @@ raw file blocks.
 - `src/nodes` node tree to Slang compiler
 - `src/gpu` Vulkan and Slang wrappers, `src/cpu` the same interface for the processor
 - `src/render` scene upload, render loop, image output
-- `src/ui` desktop application: window, viewport and the thread that renders
+- `src/ui` desktop application: window, viewport, the thread that renders and the updater
 - `shaders` closures, node functions, tracing and light sampling, the integrator
 
 ## Device

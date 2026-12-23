@@ -17,6 +17,7 @@
 #include "BUI_kit.h"
 #include "RenderJob.h"
 #include "SavedJob.h"
+#include "Updater.h"
 #include "Viewport.h"
 #include "render/Images.h"
 
@@ -85,6 +86,9 @@ class App {
   void findResume();
   void cancel();
   void useFileSampling();
+  void update();
+  void showUpdate();
+  void saveSettings();
   void message(const std::string &text, bool error = false);
   void addRecent(const std::string &path);
   void rebuildRecent();
@@ -125,17 +129,27 @@ class App {
   RenderRequest resume_;             // What Resume Animation would go on with.
   std::string resumeKey_;            // What it was found for.
   bool canResume_ = false, hasRecord_ = false, animation_ = false;
+  Updater updater_;
+  Updater::Step updateStep_ = Updater::Step::None;  // The last one that was told to the user.
+  BKNode *updateButton_ = nullptr;
+  fs::path settingsFile_;            // Of the program itself, not of renders.
+  bool checkUpdates_ = true;
 };
 
 App *App::self_ = nullptr;
 
 App::App(std::string shaderDir, std::string colorConfig)
-    : colorConfig_(colorConfig), job_(std::move(shaderDir), colorConfig, [] { BK_window_wake(); })
+    : colorConfig_(colorConfig), job_(std::move(shaderDir), colorConfig, [] { BK_window_wake(); }), updater_([] { BK_window_wake(); })
 {
   self_ = this;
   if (const char *dir = getenv("APPDATA")) {
     recentFile_ = fs::path(dir) / "Brender" / "recent-files.txt";
     jobFolder_ = (fs::path(dir) / "Brender" / "animations").string();
+    settingsFile_ = fs::path(dir) / "Brender" / "settings.txt";
+    std::ifstream settings(settingsFile_);
+    for (std::string line; std::getline(settings, line);) {
+      if (line == "check-updates=0") checkUpdates_ = false;
+    }
     const fs::path former = fs::path(dir) / "Blender Rewrite" / "recent-files.txt";  // From before the app was renamed.
     std::error_code none;
     std::ifstream in(fs::exists(recentFile_, none) ? recentFile_ : former);
@@ -321,6 +335,13 @@ BKNode *App::buildMenus()
               item("Cancel Render", "CANCEL", "Esc", [this] { cancel(); })});
   menuButton(bar, "View",
              {item("Fit in View", nullptr, "Home", [this] { view_.fit(); }), item("Zoom 1:1", nullptr, "1", [this] { view_.setZoom(1); }), item("Zoom 2:1", nullptr, nullptr, [this] { view_.setZoom(2); })});
+  menuButton(bar, "Help",
+             {item("Check for Updates", "IMPORT", nullptr, [this] {
+                updateStep_ = Updater::Step::None;  // Tell the result even when it is the same as before.
+                updater_.check(true);
+                refresh();
+              }),
+              item("What's New", "WORLD", nullptr, [] { ShellExecuteA(nullptr, "open", Updater::page(), nullptr, nullptr, SW_SHOWNORMAL); })});
   return bar;
 }
 
@@ -367,6 +388,10 @@ void App::rebuildRecent()
 void App::buildProperties(BKNode *column)
 {
   Settings &s = settings_;
+
+  updateButton_ = button(column, "", "IMPORT", "", [this] { update(); });
+  BK_set_num(updateButton_, "height", 1.4);
+  BK_set_num(updateButton_, "visible", 0);
 
   BKNode *top = make("row", column);
   BK_set_num(top, "align", 1);
@@ -536,6 +561,19 @@ void App::buildProperties(BKNode *column)
   });
   number(p, "Exposure", &s.viewExposure, -32, 32, 0.1, 3, "Exposure in stops, applied before the view transform");
   number(p, "Gamma", &s.viewGamma, 0, 5, 0.01, 3, "Gamma, applied after the view transform");
+
+  p = panel(column, "Program", "PREFERENCES", true);
+  {
+    BKNode *l = make("label");
+    BK_set_str(l, "text", (std::string("Brender ") + Updater::version()).c_str());
+    row(p, "Version", l, nullptr);
+    BKNode *on = check(p, "Check for Updates at Start", &checkUpdates_, "Ask GitHub for the newest version when the program starts.\nNothing is downloaded or installed without a click");
+    const Action changed = onChange_[on];
+    onChange_[on] = [this, changed] {
+      changed();
+      saveSettings();
+    };
+  }
 
   warningsPanel_ = panel(column, "Warnings", "ERROR");
   BK_set_num(BK_node_parent(warningsPanel_), "visible", 0);
@@ -776,6 +814,8 @@ void App::refresh()
       message(s.saved.empty() ? "Finished in " + timeText(s.seconds) : "Saved " + s.saved);
     }
   }
+  showUpdate();
+
   if (wasRunning_ && !s.running && animation_) {
     if (s.error.empty() && !s.cancelled) {
       removeJob(jobFolder_, file_);
@@ -1009,6 +1049,91 @@ void App::resume()
   sync();
 }
 
+// The button follows what the updater does, results are told once.
+void App::showUpdate()
+{
+  using Step = Updater::Step;
+  const Updater::State u = updater_.state();
+  const bool idle = !job_.state().running;
+  std::string text, tip;
+  if (u.step == Step::Available) {
+    text = "Update to " + u.version;
+    tip = Updater::isInstalled() ? "Download the new version. It is installed when you click again" : "Open the page with the new version";
+  }
+  else if (u.step == Step::Downloading) {
+    text = "Downloading Update: " + std::to_string(int(u.progress * 100)) + "%";
+  }
+  else if (u.step == Step::Ready) {
+    text = "Restart and Update to " + u.version;
+    tip = "Brender closes, is updated and opens again with this file.\nSettings that you changed here go back to those of the file";
+  }
+  else if (u.step == Step::Failed && !u.version.empty()) {
+    text = "Try Update Again";
+    tip = u.error;
+  }
+  if (!u.notes.empty() && !text.empty()) {
+    tip += (tip.empty() ? "" : "\n\n") + ("New in " + u.version) + ":\n" + u.notes;
+  }
+  BK_set_str(updateButton_, "text", text.c_str());
+  BK_set_str(updateButton_, "description", tip.c_str());
+  BK_set_num(updateButton_, "visible", !text.empty());
+  enable(updateButton_, idle && u.step != Step::Downloading);
+  if (u.step == updateStep_) {
+    return;
+  }
+  updateStep_ = u.step;
+  if (!idle) {
+    return;  // The render has the status bar.
+  }
+  if (u.step == Step::Ready) {
+    message("The update is downloaded, restart to install it");
+  }
+  else if (u.asked && u.step == Step::Checking) {
+    message("Checking for updates...");
+  }
+  else if (u.asked && u.step == Step::Current) {
+    message(std::string("Brender ") + Updater::version() + " is the newest version");
+  }
+  else if (u.asked && u.step == Step::Available) {
+    message("Brender " + u.version + " is available");
+  }
+  else if (u.asked && u.step == Step::Failed) {
+    message("Update: " + u.error, true);
+  }
+}
+
+void App::update()
+{
+  const Updater::Step step = updater_.state().step;
+  if (job_.state().running) {
+    return;
+  }
+  if (step == Updater::Step::Ready) {
+    std::string error;
+    if (!updater_.install(file_, error)) {
+      message(error, true);
+      refresh();
+    }
+    else if (closing()) {
+      BK_window_close(window_);
+    }
+  }
+  else if (!Updater::isInstalled()) {
+    ShellExecuteA(nullptr, "open", Updater::page(), nullptr, nullptr, SW_SHOWNORMAL);
+  }
+  else {
+    updater_.download();
+    refresh();
+  }
+}
+
+void App::saveSettings()
+{
+  std::error_code ec;
+  fs::create_directories(settingsFile_.parent_path(), ec);
+  std::ofstream(settingsFile_) << "check-updates=" << (checkUpdates_ ? 1 : 0) << "\n";
+}
+
 void App::cancel()
 {
   if (job_.state().running) {
@@ -1067,6 +1192,9 @@ int App::run(const std::string &file, bool startRender)
     open(file);
   }
   BK_window_show(window_);
+  if (checkUpdates_) {
+    updater_.check(false);
+  }
   if (startRender) {
     render(false);
   }

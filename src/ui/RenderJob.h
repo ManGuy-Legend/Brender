@@ -97,6 +97,4 @@ class RenderJob {
   std::thread thread_;
 };
 
-bool writePicture(const std::string &path, const Settings &view, int w, int h, std::vector<vec4> linear, const std::string &colorConfig, std::string &error);
-
 }  // namespace brw

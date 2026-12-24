@@ -53,7 +53,9 @@ it is distributed.
 The dropdown above a finished image lists **Final Image** and each rendered layer's Combined image before compositing.
 The viewer always includes **Depth**, **Normal** and **Debug Sample Count** alongside the passes enabled in the file.
 It scales depth and sample counts for display, maps normals to RGB and colors IDs for inspection.
-Switching passes does not render again. Save As always saves the final image at the rendered resolution, even while viewing a data pass.
+Switching passes does not render again. Save As exports the selected pass at its rendered resolution. Choose Final Image to save the composited frame.
+PNG, JPEG and TIFF use the colors shown in the viewer. Choose EXR for raw data such as distances or signed normals.
+Animation and queue output still save the final image automatically.
 For animations, the viewer retains passes from the last rendered frame only.
 
 ### Render queue

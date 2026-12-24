@@ -11,6 +11,7 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -706,7 +707,7 @@ void App::build()
     button(zoom, "", "ZOOM_OUT", "Zoom out", [this] { view_.setZoom(view_.zoom() / 1.25f); });
     button(zoom, "", "ZOOM_IN", "Zoom in", [this] { view_.setZoom(view_.zoom() * 1.25f); });
     button(h, "Fit", "ZOOM_ALL", "Show the whole image (Home)", [this] { view_.fit(); });
-    button(h, "Save As...", "FILE_TICK", "Save the final image regardless of the displayed pass (Shift Alt S)", [this] { askSave(); });
+    button(h, "Save As...", "FILE_TICK", "Save the selected render pass at full resolution (Shift Alt S)", [this] { askSave(); });
 
     BKNode *stack = make("frame", image);
     BK_node_add(stack, view_.node(), -1);
@@ -1065,7 +1066,16 @@ void App::askSave()
     return;
   }
   const RenderState s = job_.state();
-  const std::string dir = fs::path(file_).parent_path().string(), name = fs::path(file_).stem().string() + framePath("_", format_, s.frame);
+  const std::string dir = fs::path(file_).parent_path().string();
+  std::string name = fs::path(file_).stem().string();
+  if (s.selectedPass > 0) {
+    std::string pass = s.passNames.at(s.selectedPass);
+    for (char &c : pass) {
+      if (static_cast<unsigned char>(c) < 32 || std::strchr("<>:\"/\\|?*", c)) c = '_';
+    }
+    name += "_" + pass;
+  }
+  name += framePath("_", format_, s.frame);
   const char *filters[] = {"Images\t*.png *.jpg *.exr *.tif", "All Files\t*"};
   char **paths = nullptr;
   if (BK_file_dialog("Save Image", 1, dir.c_str(), name.c_str(), filters, 2, 0, &paths) > 0) {

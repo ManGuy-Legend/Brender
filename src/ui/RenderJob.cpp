@@ -93,11 +93,13 @@ static std::shared_ptr<const Picture> makePicture(const std::vector<vec4> &displ
 
 static bool isFloatFormat(const std::string &path)
 {
-  const std::string ext = std::filesystem::path(path).extension().string();
+  auto ext = std::filesystem::path(path).extension().string();
+  for (char &c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
   return ext == ".exr" || ext == ".hdr";
 }
 
-bool writePicture(const std::string &path, const Settings &view, int w, int h, std::vector<vec4> linear, const std::string &colorConfig, std::string &error)
+static bool writePicture(const std::string &path, const Settings &view, int w, int h, std::vector<vec4> linear, const std::string &colorConfig, std::string &error,
+                         bool dataPass = false)
 {
   std::error_code ec;
   if (const auto dir = std::filesystem::path(path).parent_path(); !dir.empty()) {
@@ -108,13 +110,13 @@ bool writePicture(const std::string &path, const Settings &view, int w, int h, s
     }
   }
   const bool bytes = !isFloatFormat(path);
-  if (bytes) {
+  if (bytes && !dataPass) {
     applyView(view, w, h, linear, colorConfig);
   }
   // Under another name until it is complete, so that a file is never half an image.
   std::filesystem::path part(path);
   part.replace_filename(part.stem().string() + ".part" + part.extension().string());
-  if (!writeImage(part.string(), w, h, linear, bytes, error)) {
+  if (!writeImage(part.string(), w, h, linear, bytes, error, dataPass && !bytes)) {
     std::filesystem::remove(part, ec);
     return false;
   }
@@ -205,8 +207,48 @@ void RenderJob::clearResult()
   passes_.clear();
 }
 
-// Display data passes in a useful range without baking a view transform into
-// distances, directions or IDs. The saved final image is never modified.
+// Byte exports and the viewer share the same visualization. Float files retain
+// the original channels, including negative normals and unscaled distances.
+static std::vector<vec4> passPixels(const Pass &p, int w, int h, bool raw, bool &data)
+{
+  std::vector<vec4> image(size_t(w) * h);
+  const bool depth = p.name == "Depth" || p.name == "Denoising Depth";
+  const bool normal = p.name == "Normal" || p.name == "Denoising Normal";
+  const bool id = p.name == "Object Index" || p.name == "Material Index";
+  const bool crypto = p.channels == 4 && (p.name.starts_with("CryptoObject") || p.name.starts_with("CryptoMaterial") || p.name.starts_with("CryptoAsset"));
+  const bool coordinates = p.name == "Vector" || p.name == "Position";
+  const bool scalar = p.channels == 1;
+  data = depth || normal || id || crypto || coordinates || scalar || p.name == "UV";
+  float low = 1e30f, high = 0;
+  if (!raw && (scalar || coordinates)) {
+    for (float v : p.values) {
+      if (!std::isfinite(v) || (depth && (v <= 0 || v >= 1e9f))) continue;
+      low = std::min(low, v);
+      high = std::max(high, std::abs(v));
+    }
+  }
+  for (size_t i = 0; i < image.size(); ++i) {
+    const float *v = &p.values[i * p.channels];
+    vec3 c(v[0], p.channels > 1 ? v[1] : v[0], p.channels > 2 ? v[2] : v[0]);
+    if (raw) {
+      image[i] = vec4(c, p.channels == 4 ? v[3] : 1.0f);
+      continue;
+    }
+    if (depth) c = vec3(v[0] > 0 && v[0] < 1e9f ? 1 - (v[0] - low) / std::max(high - low, 1e-6f) : 0);
+    else if (id || crypto) {
+      uint32_t hash = std::bit_cast<uint32_t>(v[0]);
+      hash ^= hash >> 16;
+      hash *= 0x9e3779b9u;
+      c = vec3(hash & 255, (hash >> 8) & 255, (hash >> 16) & 255) / 255.0f;
+      if (crypto) c *= v[1];
+    }
+    else if (scalar) c /= std::max(high, 1.0f);
+    else if (normal || coordinates) c = c * (0.5f / (normal ? 1.0f : std::max(high, 1e-6f))) + 0.5f;
+    image[i] = vec4(c, 1);
+  }
+  return image;
+}
+
 void RenderJob::selectPass(int index)
 {
   {
@@ -221,37 +263,8 @@ void RenderJob::selectPass(int index)
   const auto &entry = passes_[index - 1];
   const auto &p = entry.data;
   const int w = entry.width, h = entry.height;
-  std::vector<vec4> image(size_t(w) * h);
-  const bool depth = p.name == "Depth" || p.name == "Denoising Depth";
-  const bool normal = p.name == "Normal" || p.name == "Denoising Normal";
-  const bool id = p.name == "Object Index" || p.name == "Material Index";
-  const bool crypto = p.channels == 4 && (p.name.starts_with("CryptoObject") || p.name.starts_with("CryptoMaterial") || p.name.starts_with("CryptoAsset"));
-  const bool coordinates = p.name == "Vector" || p.name == "Position";
-  const bool scalar = p.channels == 1;
-  const bool data = depth || normal || id || crypto || coordinates || scalar || p.name == "UV";
-  float low = 1e30f, high = 0;
-  if (scalar || coordinates) {
-    for (float v : p.values) {
-      if (!std::isfinite(v) || (depth && (v <= 0 || v >= 1e9f))) continue;
-      low = std::min(low, v);
-      high = std::max(high, std::abs(v));
-    }
-  }
-  for (size_t i = 0; i < image.size(); ++i) {
-    const float *v = &p.values[i * p.channels];
-    vec3 c(v[0], p.channels > 1 ? v[1] : v[0], p.channels > 2 ? v[2] : v[0]);
-    if (depth) c = vec3(v[0] > 0 && v[0] < 1e9f ? 1 - (v[0] - low) / std::max(high - low, 1e-6f) : 0);
-    else if (id || crypto) {
-      uint32_t hash = std::bit_cast<uint32_t>(v[0]);
-      hash ^= hash >> 16;
-      hash *= 0x9e3779b9u;
-      c = vec3(hash & 255, (hash >> 8) & 255, (hash >> 16) & 255) / 255.0f;
-      if (crypto) c *= v[1];
-    }
-    else if (scalar) c /= std::max(high, 1.0f);
-    else if (normal || coordinates) c = c * (0.5f / (normal ? 1.0f : std::max(high, 1e-6f))) + 0.5f;
-    image[i] = vec4(c, 1);
-  }
+  bool data;
+  auto image = passPixels(p, w, h, false, data);
   if (!data) show(std::move(image), w, h);
   else {
     auto picture = makePicture(image, w, h);
@@ -290,18 +303,27 @@ bool RenderJob::save(const std::string &path, std::string &error)
   std::shared_ptr<const std::vector<vec4>> result;
   Settings view;
   int w, h;
+  bool data = false;
+  std::vector<vec4> pixels;
   {
     const std::lock_guard lock(mutex_);
     result = result_;
     view = view_;
     w = resultWidth_;
     h = resultHeight_;
+    if (result && state_.selectedPass > 0) {
+      const auto &entry = passes_.at(state_.selectedPass - 1);
+      w = entry.width;
+      h = entry.height;
+      pixels = passPixels(entry.data, w, h, isFloatFormat(path), data);
+    }
   }
   if (!result) {
     error = "there is no finished render to save";
     return false;
   }
-  return writePicture(path, view, w, h, *result, colorConfig_, error);
+  if (pixels.empty()) pixels = *result;
+  return writePicture(path, view, w, h, std::move(pixels), colorConfig_, error, data);
 }
 
 void RenderJob::run(RenderRequest rq)

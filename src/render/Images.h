@@ -28,7 +28,7 @@ std::string convertToSceneLinear(Pixels &p, const std::string &configPath);
 // Scene linear, premultiplied RGBA floats, the way the compositor sees images.
 std::vector<vec4> toSceneLinear(const Pixels &p);
 
-bool writeImage(const std::string &path, int w, int h, const std::vector<vec4> &rgba, bool bytes, std::string &error);
+bool writeImage(const std::string &path, int w, int h, const std::vector<vec4> &rgba, bool bytes, std::string &error, bool fullPrecision = false);
 
 // Applies the scene's display and view transform to scene linear pixels.
 void applyView(const Settings &s, int w, int h, std::vector<vec4> &pixels, const std::string &configPath);

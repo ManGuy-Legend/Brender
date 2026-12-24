@@ -157,7 +157,7 @@ std::vector<vec4> toSceneLinear(const Pixels &p)
   return r;
 }
 
-bool writeImage(const std::string &path, int w, int h, const std::vector<vec4> &rgba, bool bytes, std::string &error)
+bool writeImage(const std::string &path, int w, int h, const std::vector<vec4> &rgba, bool bytes, std::string &error, bool fullPrecision)
 {
   using namespace OIIO;
   auto out = ImageOutput::create(path);
@@ -168,7 +168,7 @@ bool writeImage(const std::string &path, int w, int h, const std::vector<vec4> &
   // Files with bytes hold straight alpha, and only when something is transparent.
   const bool png = path.size() > 4 && (path.ends_with(".png") || path.ends_with(".PNG"));
   const bool alpha = !bytes || (png && std::any_of(rgba.begin(), rgba.end(), [](const vec4 &v) { return v.w < 1; }));
-  ImageSpec spec(w, h, alpha ? 4 : 3, bytes ? TypeDesc::UINT8 : TypeDesc::HALF);
+  ImageSpec spec(w, h, alpha ? 4 : 3, bytes ? TypeDesc::UINT8 : fullPrecision ? TypeDesc::FLOAT : TypeDesc::HALF);
   if (bytes) {
     spec.attribute("oiio:UnassociatedAlpha", 1);
   }

@@ -87,7 +87,7 @@ Click **Add .blend Files**, arrange the files in order and click **Start Queue**
 its saved start to end frame using its own frame step and output settings. [Queue details](docs/details.md#render-queue)
 
 Choose **Device → All GPUs** to split each frame across compatible Vulkan cards. Each card needs room for the scene
-and full-frame buffers. After rendering, use the dropdown above the image to inspect passes. Save As saves the final image.
+and full-frame buffers. After rendering, use the dropdown above the image to inspect passes. Save As exports the selected pass. Choose **Final Image** to save the composited frame.
 
 **Command line:**
 
